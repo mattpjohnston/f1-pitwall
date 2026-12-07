@@ -48,6 +48,72 @@ pub struct ScLogisticModel {
     pub horizon: usize,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ScHawkesModel {
+    pub global_lap_rate: f64,
+    pub mean: Vec<f64>,
+    pub scale: Vec<f64>,
+    pub coef: Vec<f64>,
+    pub intercept: f64,
+    #[serde(default = "default_tau")]
+    pub restart_decay_tau: f64,
+}
+
+fn default_tau() -> f64 {
+    2.5
+}
+
+fn default_one_f64() -> f64 {
+    1.0
+}
+fn default_sc_compress() -> f64 {
+    0.55
+}
+fn default_quali_elas() -> f64 {
+    0.68
+}
+fn default_p_sc_dnf() -> f64 {
+    0.35
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SimCalibrationParams {
+    #[serde(default = "default_one_f64")]
+    pub alpha_std_scale: f64,
+    #[serde(default = "default_one_f64")]
+    pub beta_std_scale: f64,
+    #[serde(default = "default_one_f64")]
+    pub lap_noise_scale: f64,
+    #[serde(default = "default_one_f64")]
+    pub pit_prob_scale: f64,
+    #[serde(default)]
+    pub overtake_logit_shift: f64,
+    #[serde(default = "default_sc_compress")]
+    pub sc_compress_factor: f64,
+    #[serde(default = "default_one_f64")]
+    pub dnf_rate_scale: f64,
+    #[serde(default = "default_quali_elas")]
+    pub prerace_quali_elasticity: f64,
+    #[serde(default)]
+    pub prerace_hist_blend: f64,
+}
+
+impl Default for SimCalibrationParams {
+    fn default() -> Self {
+        Self {
+            alpha_std_scale: 1.0,
+            beta_std_scale: 1.0,
+            lap_noise_scale: 1.0,
+            pit_prob_scale: 1.0,
+            overtake_logit_shift: 0.0,
+            sc_compress_factor: 0.55,
+            dnf_rate_scale: 1.0,
+            prerace_quali_elasticity: 0.68,
+            prerace_hist_blend: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct SimSerializedModels {
     #[serde(default)]
@@ -60,6 +126,12 @@ pub struct SimSerializedModels {
     pub db0: Option<ScalerLinearModel>,
     #[serde(default)]
     pub scb1: Option<ScLogisticModel>,
+    #[serde(default)]
+    pub sc_hawkes: Option<ScHawkesModel>,
+    #[serde(default = "default_p_sc_dnf")]
+    pub p_sc_given_dnf: f64,
+    #[serde(default)]
+    pub sim_cal: SimCalibrationParams,
 }
 
 #[inline]
@@ -181,4 +253,53 @@ impl ScLogisticModel {
         let h = (self.horizon.max(1)) as f64;
         (1.0 - (1.0 - prob_h).powf(1.0 / h)).clamp(0.0, 1.0)
     }
+}
+
+impl ScHawkesModel {
+    #[allow(clippy::too_many_arguments)]
+    pub fn predict_per_lap_hazard(
+        &self,
+        lap: i32,
+        total_laps: i32,
+        circuit_sc_rate: f64,
+        rainfall: i32,
+        prev_sc_count: i32,
+        laps_since_sc: Option<i32>,
+        pack_tightness: f64,
+    ) -> f64 {
+        let lap_frac = ((lap as f64) / (total_laps.max(1) as f64)).clamp(0.0, 1.0);
+        let excite = match laps_since_sc {
+            Some(dt) if prev_sc_count > 0 && dt <= 8 => {
+                (-(dt.max(1) as f64) / self.restart_decay_tau.max(0.5)).exp()
+            }
+            _ => 0.0,
+        };
+        let x = [
+            if lap == 1 { 1.0 } else { 0.0 },
+            if lap == 2 || lap == 3 { 1.0 } else { 0.0 },
+            lap_frac,
+            if lap_frac >= 0.65 { 1.0 } else { 0.0 },
+            circuit_sc_rate.clamp(0.0, 0.25),
+            if rainfall > 0 { 1.0 } else { 0.0 },
+            (prev_sc_count.min(3)) as f64,
+            excite,
+            pack_tightness.clamp(0.0, 1.0),
+        ];
+        let mut z = self.intercept;
+        for i in 0..self.coef.len().min(x.len()) {
+            let s = self.scale.get(i).copied().unwrap_or(1.0).max(1e-12);
+            let m = self.mean.get(i).copied().unwrap_or(0.0);
+            z += self.coef[i] * ((x[i] - m) / s);
+        }
+        sigmoid(z.clamp(-20.0, 20.0)).clamp(0.001, 0.65)
+    }
+}
+
+pub fn shift_binary_prob(p: f64, logit_shift: f64) -> f64 {
+    if logit_shift.abs() < 1e-9 {
+        return p.clamp(0.0, 1.0);
+    }
+    let pc = p.clamp(1e-6, 1.0 - 1e-6);
+    let z = (pc / (1.0 - pc)).ln() + logit_shift;
+    sigmoid(z).clamp(0.0, 1.0)
 }

@@ -15,7 +15,7 @@ from f1_core.ingest.loader import load_race
 from f1_core.ingest.manifest import discover_cached_races
 from f1_core.models.pace_bayes import PriorParams, fit_priors
 from f1_core.models.pace_hybrid import HybridPaceBundle, fit_hybrid_residual_models
-from f1_core.models.pit_policy import PitPolicyBundle
+from f1_core.models.pit_policy import ALL_FEATURES, PitPolicyBundle
 from f1_core.models.sc_timing import (
     SCTimingModelBundle,
     fit_and_benchmark_sc_timing,
@@ -49,14 +49,19 @@ def build_and_save_live_models(
 
     priors = fit_priors(train_races)
     hybrid = fit_hybrid_residual_models(train_races, priors)
-    pit_policy = PitPolicyBundle.fit_from_races(train_races, priors)
+    pit_policy = PitPolicyBundle.fit_from_races(train_races, priors, data_dir=data_dir)
     sc_timing, _report = fit_and_benchmark_sc_timing(all_races)
 
     save_sc_timing_bundle(sc_timing, bundles_dir / "sc_timing_model.json")
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     with cache_path.open("wb") as fh:
         pickle.dump(
-            {"priors": priors, "hybrid": hybrid, "pit_policy": pit_policy},
+            {
+                "schema_version": 2,
+                "priors": priors,
+                "hybrid": hybrid,
+                "pit_policy": pit_policy,
+            },
             fh,
             protocol=pickle.HIGHEST_PROTOCOL,
         )
@@ -81,10 +86,15 @@ def load_live_models(
     if cache_path.is_file():
         with cache_path.open("rb") as fh:
             payload = pickle.load(fh)  # noqa: S301
+        pit_policy = payload.get("pit_policy")
+        if pit_policy is not None and getattr(pit_policy.pit_model, "n_features_in_", 0) != len(
+            ALL_FEATURES
+        ):
+            pit_policy = None
         return LiveMLModels(
             priors=payload["priors"],
             hybrid_bundle=payload["hybrid"],
-            pit_policy=payload["pit_policy"],
+            pit_policy=pit_policy,
             sc_timing=sc_timing,
         )
 

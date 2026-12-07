@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 from collections import deque
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -131,6 +132,74 @@ def _overlaps_neutralized(
     return any(start_ts <= iv.end_ts and finish_ts >= iv.start_ts for iv in intervals)
 
 
+def _overlaps_red(
+    start_ts: float,
+    finish_ts: float,
+    intervals: list[NeutralizedInterval],
+) -> bool:
+    return any(
+        iv.kind == "RED" and start_ts <= iv.end_ts and finish_ts >= iv.start_ts for iv in intervals
+    )
+
+
+def _infer_pits_from_stints_and_laps(
+    stints_by_driver: dict[int, list[RawStintPayload]],
+    prelim_by_driver: dict[int, dict[int, _PrelimLap]],
+    neutralized: list[NeutralizedInterval],
+    median_clean: float,
+) -> list[RawPitPayload]:
+    """Infer causal PitStop payloads from stint transitions + out-laps when pit.json is empty."""
+    inferred: list[RawPitPayload] = []
+    seen: set[tuple[int, int]] = set()
+    for dn, stints in sorted(stints_by_driver.items()):
+        dlaps = prelim_by_driver.get(dn, {})
+        for idx in range(1, len(stints)):
+            curr = stints[idx]
+            c_start = curr.lap_start or 1
+            pit_lap: int | None = None
+            for cand in (c_start, c_start + 1, c_start - 1):
+                if cand >= 2 and cand in dlaps and dlaps[cand].is_pit_out:
+                    pit_lap = cand - 1
+                    break
+            if pit_lap is None and c_start >= 2:
+                pit_lap = c_start - 1
+            if pit_lap is None or pit_lap < 1 or (dn, pit_lap) in seen:
+                continue
+
+            in_lap = dlaps.get(pit_lap)
+            out_lap = dlaps.get(pit_lap + 1)
+            if in_lap is not None:
+                pit_ts = in_lap.finish_ts
+            elif out_lap is not None:
+                pit_ts = out_lap.start_ts
+            else:
+                continue
+
+            lane_dur = 22.0
+            if (
+                in_lap is not None
+                and out_lap is not None
+                and not _overlaps_red(in_lap.start_ts, in_lap.finish_ts, neutralized)
+                and not _overlaps_red(out_lap.start_ts, out_lap.finish_ts, neutralized)
+            ):
+                est = (in_lap.lap_duration + out_lap.lap_duration) - 2.0 * median_clean
+                if 12.0 <= est <= 40.0:
+                    lane_dur = float(est)
+
+            seen.add((dn, pit_lap))
+            inferred.append(
+                RawPitPayload(
+                    driver_number=dn,
+                    lap_number=pit_lap,
+                    date=datetime.fromtimestamp(pit_ts, tz=UTC),
+                    lane_duration=lane_dur,
+                    pit_duration=lane_dur,
+                    stop_duration=None,
+                )
+            )
+    return inferred
+
+
 def load_race(spec: RaceSpec, data_dir: Path) -> RaceData:
     rdir = _race_dir(spec, data_dir)
     raw_laps = load_laps_json(rdir / "laps.json")
@@ -150,10 +219,6 @@ def load_race(spec: RaceSpec, data_dir: Path) -> RaceData:
         stints_by_driver.setdefault(s.driver_number, []).append(s)
     for stints in stints_by_driver.values():
         stints.sort(key=lambda x: x.stint_number)
-
-    pit_by_driver_lap: dict[tuple[int, int], RawPitPayload] = {
-        (p.driver_number, p.lap_number): p for p in raw_pits
-    }
 
     weather_pairs: list[tuple[float, tuple[float, float, int]]] = [
         (w.date.timestamp(), (w.track_temperature, w.air_temperature, w.rainfall))
@@ -213,6 +278,26 @@ def load_race(spec: RaceSpec, data_dir: Path) -> RaceData:
             )
 
     neutralized = _extract_neutralized_intervals(raw_rc, max_finish_ts + 1.0)
+
+    if not raw_pits and stints_by_driver:
+        prelim_by_driver: dict[int, dict[int, _PrelimLap]] = {}
+        prelim_clean_durs: list[float] = []
+        for r in prelim:
+            prelim_by_driver.setdefault(r.driver_number, {})[r.lap_number] = r
+            if (
+                not r.is_pit_out
+                and 45.0 <= r.lap_duration <= 165.0
+                and not _overlaps_neutralized(r.start_ts, r.finish_ts, neutralized)
+            ):
+                prelim_clean_durs.append(r.lap_duration)
+        prelim_median = float(np.median(prelim_clean_durs)) if prelim_clean_durs else 90.0
+        raw_pits = _infer_pits_from_stints_and_laps(
+            stints_by_driver, prelim_by_driver, neutralized, prelim_median
+        )
+
+    pit_by_driver_lap: dict[tuple[int, int], RawPitPayload] = {
+        (p.driver_number, p.lap_number): p for p in raw_pits
+    }
 
     crossings_by_lap_raw: dict[int, list[tuple[float, int]]] = {}
     for r in prelim:

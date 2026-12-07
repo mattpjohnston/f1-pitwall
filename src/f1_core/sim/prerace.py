@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
+from f1_core.models.dnf_hazard import DNFHazardModelBundle
 from f1_core.models.pit_policy import DryCompound
 from f1_core.models.practice import (
     FEATURED_PRACTICE_DIRS,
@@ -35,6 +36,7 @@ from f1_core.models.sc_timing import (
 )
 from f1_core.sim.grid import (
     JointStrategyOption,
+    SimCalibrationParams,
     SimCarInitialState,
     SimInitialGrid,
     SimPerturbation,
@@ -89,6 +91,7 @@ def build_prerace_grid(
     sc_timing: SCTimingModelBundle,
     start_compound: DryCompound = "MEDIUM",
     rainfall: int = 0,
+    quali_elasticity: float = 0.68,
 ) -> tuple[SimInitialGrid, str, dict[int, float | None]]:
     """Build a strictly causal Lap-0 starting grid from Practice 2 and Qualifying only."""
     fp2_by_drv = {row.driver_number: row for row in practice.standings}
@@ -158,8 +161,8 @@ def build_prerace_grid(
         team_degs = team_lr_degs.get(team, [])
         raw_fp2_lr_map[dn] = raw_fp2_by_drv.get(dn)
 
-        # Qualifying equal-fuel race-pace anchor (0.68 race-pace elasticity to qualifying gap)
-        quali_anchor = field_med_lr + 0.68 * (quali_gap - med_quali_gap)
+        # Qualifying equal-fuel race-pace anchor (calibrated elasticity to qualifying gap)
+        quali_anchor = field_med_lr + quali_elasticity * (quali_gap - med_quali_gap)
         if lr_tuple is not None:
             own_lr, own_deg = lr_tuple
             team_p = float(statistics.mean(team_paces)) if team_paces else own_lr
@@ -187,11 +190,13 @@ def build_prerace_grid(
         alpha_clean = float(np.clip(alpha_mean, 65.0, 125.0))
         beta_clean = float(np.clip(beta_raw, comp_prior_deg * 0.75, comp_prior_deg * 1.30))
         prior_car = base_by_drv.get(dn)
-        st_speed = (
+        st_speed_raw = (
             fp2_row.top_speed_kph
             if (fp2_row is not None and fp2_row.top_speed_kph is not None)
             else (prior_car.st_speed_kph if prior_car is not None else 318.0)
         )
+        st_speed = float(np.clip(st_speed_raw, 180.0, 380.0))
+        start_off = float(circuit_priors.compound_offset_vs_medium.get(start_compound, 0.0))
 
         # Realistic staggered grid start offset (0.24s per grid slot)
         cars.append(
@@ -221,6 +226,7 @@ def build_prerace_grid(
                 pace_drop_last_3=0.0,
                 stuck_in_traffic_laps=0,
                 last_pit_lap=0,
+                latent_pace_s=round(float(np.clip(alpha_clean - start_off, 55.0, 140.0)), 3),
             )
         )
 
@@ -249,9 +255,12 @@ def simulate_prerace_full_gp(
     rainfall: int = 0,
     n_rollouts: int = 400,
     seed: int = 42,
+    dnf_hazard: DNFHazardModelBundle | None = None,
+    sim_cal: SimCalibrationParams | None = None,
 ) -> PreRaceSimulationBundle:
     """Run a coupled 20-car Lap 1..Finish pre-race simulation with conserved finish odds."""
     t0 = time.perf_counter()
+    cal = sim_cal if sim_cal is not None else SimCalibrationParams()
     grid, source_label, raw_fp2_lr_map = build_prerace_grid(
         practice=practice,
         qualifying=qualifying,
@@ -259,6 +268,7 @@ def simulate_prerace_full_gp(
         sc_timing=sc_timing,
         start_compound=start_compound,
         rainfall=rainfall,
+        quali_elasticity=cal.prerace_quali_elasticity,
     )
     sc_forecast = sc_timing.forecast(
         circuit=grid.circuit,
@@ -274,10 +284,26 @@ def simulate_prerace_full_gp(
     rng = np.random.default_rng(seed)
 
     alpha_m = np.array([c.alpha_mean for c in grid.cars], dtype=np.float64)
-    alpha_s = np.array([c.alpha_std for c in grid.cars], dtype=np.float64)
+    alpha_s = np.array([c.alpha_std for c in grid.cars], dtype=np.float64) * cal.alpha_std_scale
     beta_m = np.array([c.beta_mean for c in grid.cars], dtype=np.float64)
-    beta_s = np.array([c.beta_std for c in grid.cars], dtype=np.float64)
+    beta_s = np.array([c.beta_std for c in grid.cars], dtype=np.float64) * cal.beta_std_scale
     init_cum = np.array([c.cum_time_s for c in grid.cars], dtype=np.float64)
+    car_dnf_rates = np.array(
+        [
+            dnf_hazard.predict_car_dnf_per_lap(
+                circuit=grid.circuit,
+                team_name=c.team_name,
+                lap=1,
+                total_laps=grid.total_laps,
+                rainfall=rainfall,
+            )
+            * cal.dnf_rate_scale
+            if dnf_hazard is not None
+            else 0.0
+            for c in grid.cars
+        ],
+        dtype=np.float64,
+    )
 
     comp_off = {
         "SOFT": float(grid.compound_offset_vs_medium.get("SOFT", -0.35)),
@@ -295,11 +321,12 @@ def simulate_prerace_full_gp(
     fuel_burn = float(grid.fuel_burn_s_per_lap)
     pit_loss = float(grid.pit_lane_loss_s)
     out_lap_pen = float(grid.out_lap_penalty_s)
-    obs_std = max(0.22, float(grid.obs_std_s))
+    obs_std = max(0.15, float(grid.obs_std_s) * cal.lap_noise_scale)
 
     # Vectorized coupled 20-car race loop with SC-HAWKES self-exciting Safety Cars & 1/2-stop pits
     for r_idx in range(n_rollouts):
         cum = init_cum.copy()
+        is_dnf = np.zeros(n_cars, dtype=bool)
         # Race-specific sampled car pace + degradation realization
         car_alpha = alpha_m + rng.normal(0.0, alpha_s)
         car_beta = np.clip(beta_m + rng.normal(0.0, beta_s), 0.015, 0.22)
@@ -336,6 +363,16 @@ def simulate_prerace_full_gp(
         neut_rem = 0
 
         for lap in range(1, total_laps + 1):
+            any_dnf = False
+            if np.any(car_dnf_rates > 0.0):
+                lap_mult = 2.0 if lap == 1 else 1.0
+                p_dnf_lap = np.clip(car_dnf_rates * lap_mult, 0.0, 0.08)
+                new_dnf = (~is_dnf) & (rng.random(n_cars) < p_dnf_lap)
+                if np.any(new_dnf):
+                    is_dnf |= new_dnf
+                    cum = np.where(new_dnf, cum + 10000.0 + (total_laps - lap) * 100.0, cum)
+                    any_dnf = True
+
             if neut_rem > 0:
                 is_neut = True
                 neut_rem -= 1
@@ -351,6 +388,8 @@ def simulate_prerace_full_gp(
                     prev_sc_count=prev_sc_count,
                     laps_since_sc=laps_since,
                 )
+                if any_dnf and dnf_hazard is not None:
+                    h_sc = max(h_sc, dnf_hazard.p_sc_given_dnf)
                 if rng.random() < h_sc:
                     is_neut = True
                     prev_sc_count += 1
@@ -365,24 +404,30 @@ def simulate_prerace_full_gp(
                 for pos in range(1, n_cars):
                     c_curr = order[pos]
                     c_ahead = order[pos - 1]
+                    if is_dnf[c_curr] or is_dnf[c_ahead]:
+                        continue
                     gap = cum[c_curr] - cum[c_ahead]
                     if gap < 1.6:
                         dirty_air[c_curr] = 0.42 * math.exp(-max(0.0, gap) / 1.1)
 
-            lap_times = (
+            lap_times = np.where(
+                is_dnf,
+                0.0,
                 car_alpha
                 + comp_off_v[comp_idx]
                 + (0.5 * car_beta + 0.5 * comp_deg_v[comp_idx]) * tyre_age
                 - fuel_burn * lap
                 + dirty_air
-                + rng.normal(0.0, obs_std, size=n_cars)
+                + rng.normal(0.0, obs_std, size=n_cars),
             )
 
             if is_neut:
                 # Pack compresses cleanly behind the Safety Car
-                leader_t = float(cum[order[0]])
-                for pos, c_i in enumerate(order):
-                    cum[c_i] = leader_t + pos * 0.65 + 122.0
+                active_ord = [c_i for c_i in order if not is_dnf[c_i]]
+                if active_ord:
+                    leader_t = float(cum[active_ord[0]])
+                    for pos, c_i in enumerate(active_ord):
+                        cum[c_i] = leader_t + pos * 0.65 + 122.0
             else:
                 prev_cum = cum.copy()
                 cum += lap_times
@@ -390,6 +435,8 @@ def simulate_prerace_full_gp(
                 for pos in range(1, n_cars):
                     c_curr = order[pos]
                     c_ahead = order[pos - 1]
+                    if is_dnf[c_curr] or is_dnf[c_ahead]:
+                        continue
                     if cum[c_curr] < cum[c_ahead] and prev_cum[c_curr] >= prev_cum[c_ahead]:
                         pace_adv = (prev_cum[c_curr] - prev_cum[c_ahead]) - (
                             cum[c_curr] - cum[c_ahead]
@@ -400,6 +447,8 @@ def simulate_prerace_full_gp(
 
             # Pit stops (opportunistic cheap stop under Safety Car or planned window)
             for c_i in range(n_cars):
+                if is_dnf[c_i]:
+                    continue
                 cheap_sc_stop = (
                     is_neut
                     and stint_num[c_i] <= 2

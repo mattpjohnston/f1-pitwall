@@ -340,17 +340,20 @@ def _make_hybrid_regressor(seed: int) -> HistGradientBoostingRegressor:
 def fit_hybrid_residual_models(
     train_races: list[RaceData],
     priors: PriorParams,
+    race_weights: dict[int, float] | None = None,
 ) -> HybridPaceBundle:
     """Fit regularized residual GBDT per horizon + race-grouped OOF residual scales."""
     x_by_h: dict[int, list[np.ndarray]] = {h: [] for h in HORIZONS}
     y_by_h: dict[int, list[float]] = {h: [] for h in HORIZONS}
     g_by_h: dict[int, list[str]] = {h: [] for h in HORIZONS}
+    w_by_h: dict[int, list[float]] = {h: [] for h in HORIZONS}
 
     for race in train_races:
         stream = CausalFeatureStream(priors)
         stream.reset(race.circuit, race.total_laps)
         by_dl = {(lp.driver_number, lp.lap_number): lp for lp in race.laps}
         race_label = f"{race.spec.year}_{race.spec.circuit}"
+        rw = race_weights.get(race.spec.session_key, 1.0) if race_weights is not None else 1.0
 
         for lp in race.laps:
             stream.observe(lp)
@@ -375,6 +378,7 @@ def fit_hybrid_residual_models(
                 x_by_h[h].append(vec)
                 y_by_h[h].append(resid)
                 g_by_h[h].append(race_label)
+                w_by_h[h].append(rw)
 
     models: dict[int, HistGradientBoostingRegressor] = {}
     oof_residual_std: dict[int, float] = {}
@@ -382,6 +386,7 @@ def fit_hybrid_residual_models(
         x_arr = np.vstack(x_by_h[h])
         y_arr = np.asarray(y_by_h[h], dtype=float)
         groups = np.asarray(g_by_h[h])
+        weights = np.asarray(w_by_h[h], dtype=float) if race_weights is not None else None
         uniq_groups = np.unique(groups)
 
         if len(uniq_groups) >= 2 and len(y_arr) >= 40:
@@ -390,7 +395,11 @@ def fit_hybrid_residual_models(
             oof_errs: list[float] = []
             for tr_idx, va_idx in gkf.split(x_arr, y_arr, groups):
                 cv_reg = _make_hybrid_regressor(42 + h)
-                cv_reg.fit(x_arr[tr_idx], y_arr[tr_idx])
+                cv_reg.fit(
+                    x_arr[tr_idx],
+                    y_arr[tr_idx],
+                    sample_weight=weights[tr_idx] if weights is not None else None,
+                )
                 preds_va = cv_reg.predict(x_arr[va_idx])
                 oof_errs.extend((y_arr[va_idx] - preds_va).tolist())
             oof_residual_std[h] = float(np.clip(np.std(oof_errs), 0.25, 2.5))
@@ -398,7 +407,7 @@ def fit_hybrid_residual_models(
             oof_residual_std[h] = float(np.clip(np.std(y_arr), 0.25, 2.5)) if len(y_arr) else 0.6
 
         reg = _make_hybrid_regressor(42 + h)
-        reg.fit(x_arr, y_arr)
+        reg.fit(x_arr, y_arr, sample_weight=weights)
         models[h] = reg
 
     return HybridPaceBundle(models=models, oof_residual_std=oof_residual_std)

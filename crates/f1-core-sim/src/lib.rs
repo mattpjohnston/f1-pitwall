@@ -2,6 +2,11 @@ pub mod models;
 pub mod sim;
 pub mod types;
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
 use crate::models::SimSerializedModels;
 use crate::sim::{
     forecast_live_field, simulate_action, solve_nash_pit_duel, sweep_joint_strategies,
@@ -9,13 +14,38 @@ use crate::sim::{
 };
 use crate::types::{SimInitialGrid, SimPerturbation, TargetPitAction};
 
-fn parse_models(models_json: Option<&str>) -> Result<Option<SimSerializedModels>, String> {
-    match models_json {
-        Some(s) if !s.trim().is_empty() => serde_json::from_str::<SimSerializedModels>(s)
-            .map(Some)
-            .map_err(|e| format!("Invalid models JSON: {e}")),
-        _ => Ok(None),
+thread_local! {
+    static MODEL_CACHE: RefCell<Vec<(u64, String, Arc<SimSerializedModels>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+fn parse_models(models_json: Option<&str>) -> Result<Option<Arc<SimSerializedModels>>, String> {
+    let s = match models_json {
+        Some(s) if !s.trim().is_empty() => s,
+        _ => return Ok(None),
+    };
+    let mut hasher = DefaultHasher::new();
+    s.hash(&mut hasher);
+    let h = hasher.finish();
+    if let Some(cached) = MODEL_CACHE.with(|cell| {
+        cell.borrow()
+            .iter()
+            .find(|(ch, cs, _)| *ch == h && cs == s)
+            .map(|(_, _, m)| Arc::clone(m))
+    }) {
+        return Ok(Some(cached));
     }
+    let parsed: SimSerializedModels =
+        serde_json::from_str(s).map_err(|e| format!("Invalid models JSON: {e}"))?;
+    let arc = Arc::new(parsed);
+    MODEL_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.len() >= 6 {
+            cache.remove(0);
+        }
+        cache.push((h, s.to_owned(), Arc::clone(&arc)));
+    });
+    Ok(Some(arc))
 }
 
 pub fn run_action_json(
@@ -37,7 +67,7 @@ pub fn run_action_json(
         _ => SimPerturbation::default(),
     };
     let models = parse_models(models_json)?;
-    let summary = simulate_action(&grid, &action, &pert, models.as_ref(), n_rollouts, seed)?;
+    let summary = simulate_action(&grid, &action, &pert, models.as_deref(), n_rollouts, seed)?;
     serde_json::to_string(&summary).map_err(|e| format!("Serialize error: {e}"))
 }
 
@@ -71,7 +101,7 @@ pub fn run_sweep_pit_json(
         next_compound,
         actual_pit_lap,
         &pert,
-        models.as_ref(),
+        models.as_deref(),
         n_rollouts,
         seed,
         include_sensitivity,
@@ -125,7 +155,7 @@ pub fn run_sweep_joint_json(
         s2_laps.as_deref(),
         s2_comps.as_deref(),
         &pert,
-        models.as_ref(),
+        models.as_deref(),
         n_rollouts,
         seed,
         top_k,
@@ -162,7 +192,7 @@ pub fn run_nash_pit_duel_json(
         &cands,
         next_compound,
         &pert,
-        models.as_ref(),
+        models.as_deref(),
         n_rollouts,
         seed,
     )?;
@@ -185,7 +215,7 @@ pub fn run_forecast_live_field_json(
         _ => SimPerturbation::default(),
     };
     let models = parse_models(models_json)?;
-    let fc = forecast_live_field(&grid, &pert, models.as_ref(), n_rollouts, seed)?;
+    let fc = forecast_live_field(&grid, &pert, models.as_deref(), n_rollouts, seed)?;
     serde_json::to_string(&fc).map_err(|e| format!("Serialize error: {e}"))
 }
 

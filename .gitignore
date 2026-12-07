@@ -13,6 +13,7 @@ web/.wrangler/
 
 # Python / tooling / Rust targets
 .venv/
+.venv-gpu/
 __pycache__/
 *.pyc
 .pytest_cache/

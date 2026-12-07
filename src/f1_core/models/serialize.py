@@ -89,6 +89,20 @@ def serialize_sim_models(models: SimModelBundle) -> dict[str, Any]:
             **_export_scaler_linear(sc.baseline_logistic, "clf"),
             "horizon": int(sc.horizon),
         }
+    if models.sc_timing is not None:
+        sct = models.sc_timing
+        payload["sc_hawkes"] = {
+            "global_lap_rate": float(sct.global_lap_rate),
+            "mean": [float(v) for v in sct.scaler_mean],
+            "scale": [float(v) for v in sct.scaler_scale],
+            "coef": [float(v) for v in sct.coef],
+            "intercept": float(sct.intercept),
+            "restart_decay_tau": float(sct.restart_decay_tau),
+        }
+    if models.dnf_hazard is not None:
+        payload["p_sc_given_dnf"] = float(models.dnf_hazard.p_sc_given_dnf)
+    if models.sim_cal is not None:
+        payload["sim_cal"] = models.sim_cal.model_dump()
     return payload
 
 

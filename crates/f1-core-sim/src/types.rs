@@ -35,6 +35,16 @@ pub struct SimCarInitialState {
     pub stuck_in_traffic_laps: i32,
     #[serde(default = "default_last_pit_lap")]
     pub last_pit_lap: i32,
+    #[serde(default)]
+    pub latent_pace_s: Option<f64>,
+    #[serde(default)]
+    pub dnf_rate_per_lap: f64,
+    #[serde(default = "default_one_i32")]
+    pub rem_new_soft: i32,
+    #[serde(default = "default_one_i32")]
+    pub rem_new_medium: i32,
+    #[serde(default = "default_one_i32")]
+    pub rem_new_hard: i32,
 }
 
 fn default_st_speed() -> f64 {
@@ -43,6 +53,10 @@ fn default_st_speed() -> f64 {
 
 fn default_last_pit_lap() -> i32 {
     -99
+}
+
+fn default_one_i32() -> i32 {
+    1
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -79,7 +93,19 @@ pub struct SimInitialGrid {
     pub compound_offset_vs_medium: BTreeMap<String, f64>,
     pub pooled_compound_slope_mean: BTreeMap<String, f64>,
     pub pooled_compound_slope_std: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub prev_sc_count: i32,
+    #[serde(default)]
+    pub laps_since_sc: Option<i32>,
+    #[serde(default)]
+    pub rain_transition_prob: f64,
+    #[serde(default = "default_dry_trans")]
+    pub dry_transition_prob: f64,
     pub cars: Vec<SimCarInitialState>,
+}
+
+fn default_dry_trans() -> f64 {
+    0.03
 }
 
 fn default_overtake_rate() -> f64 {

@@ -119,7 +119,25 @@ def build_practice_bundle(
         raise FileNotFoundError(f"Unknown practice slug: {slug}")
     folder_name, year, circuit = FEATURED_PRACTICE_DIRS[slug]
     race_dir = data_dir / folder_name
-    meta = load_practice_meta_json(race_dir / "practice_meta.json")
+    return build_practice_bundle_from_dir(race_dir, slug=slug, year=year, circuit=circuit)
+
+
+def build_practice_bundle_from_dir(
+    race_dir: Path,
+    *,
+    slug: str,
+    year: int,
+    circuit: str,
+    session_key: int = 0,
+) -> PracticeIntelligenceBundle:
+    meta_p = race_dir / "practice_meta.json"
+    if meta_p.exists():
+        meta = load_practice_meta_json(meta_p)
+        p_sk = meta.session_key
+        p_name = meta.session_name
+    else:
+        p_sk = max(session_key, 1)
+        p_name = "Practice 2"
     laps = load_laps_json(race_dir / "practice_laps.json")
     stints = load_stints_json(race_dir / "practice_stints.json")
     drivers = load_drivers_json(race_dir / "drivers.json")
@@ -318,7 +336,7 @@ def build_practice_bundle(
                 standings=st_rows,
             )
         )
-    if not timeline or timeline[-1].elapsed_min < duration_min:
+    if final_standings and (not timeline or timeline[-1].elapsed_min < duration_min):
         timeline.append(
             PracticeTimelineFrame(
                 elapsed_min=duration_min,
@@ -331,8 +349,8 @@ def build_practice_bundle(
 
     return PracticeIntelligenceBundle(
         slug=slug,
-        session_key=meta.session_key,
-        session_name=meta.session_name,
+        session_key=p_sk,
+        session_name=p_name,
         year=year,
         circuit=circuit,
         duration_min=duration_min,

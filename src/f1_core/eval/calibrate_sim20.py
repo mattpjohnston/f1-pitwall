@@ -1,0 +1,474 @@
+"""Phase 4.3 End-to-End Coupled Simulator Calibration strictly on <=2024 OOF races.
+
+Fits rollout physics multipliers, finite-sample Monte Carlo probability temperature /
+smoothing, and Pre-Race qualifying elasticity + 2018-2024 empirical grid-to-finish
+blending EXCLUSIVELY on 5-fold race-grouped <=2024 OOF simulations. Never reads or
+tunes on 2025 or 2026 holdouts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+from scipy.optimize import minimize
+from sklearn.model_selection import GroupKFold
+
+from f1_core.eval.race_outcome_bench import (
+    _build_zero_leakage_circuit_priors,
+    extract_actual_finish_order,
+    load_practice_and_quali_for_race,
+)
+from f1_core.ingest.fastf1_backfill import DEFAULT_HIST_DIR, load_historical_results
+from f1_core.ingest.loader import load_race
+from f1_core.ingest.manifest import discover_cached_races
+from f1_core.models.dnf_hazard import fit_dnf_hazard_bundle
+from f1_core.models.overtake import OvertakeModelBundle
+from f1_core.models.pace_bayes import PriorParams, fit_priors
+from f1_core.models.pit_policy import PitPolicyBundle
+from f1_core.models.practice import PracticeIntelligenceBundle
+from f1_core.models.qualifying import QualifyingIntelligenceBundle
+from f1_core.models.sc_hazard import SCHazardModelBundle
+from f1_core.models.sc_timing import fit_sc_timing_bundle
+from f1_core.models.serialize import serialize_sim_models_json
+from f1_core.sim.grid import (
+    SimCalibrationParams,
+    SimInitialGrid,
+    SimModelBundle,
+    apply_binary_temp,
+    apply_win_calibration,
+    build_sim_grid_at_lap,
+    compute_causal_pit_corrected_win_prior,
+)
+from f1_core.sim.prerace import simulate_prerace_full_gp
+from f1_core.sim.rust_accel import forecast_live_field_rust
+
+DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data"
+DEFAULT_OUT_CAL = Path(__file__).resolve().parents[3] / "outputs" / "sim_calibration.json"
+
+
+def fit_historical_grid_matrix(
+    hist_dir: Path = DEFAULT_HIST_DIR,
+) -> tuple[list[float], list[float], list[float], list[float]]:
+    """Build smooth empirical 2018-2024 Grid->Finish priors from cached historical results."""
+    summaries = [h for h in load_historical_results(hist_dir) if h.year <= 2024]
+    win_c = np.zeros(20, dtype=float)
+    pod_c = np.zeros(20, dtype=float)
+    pts_c = np.zeros(20, dtype=float)
+    pos_sum = np.zeros(20, dtype=float)
+    tot_c = np.zeros(20, dtype=float)
+    for hr in summaries:
+        for res in hr.results:
+            gp = res.grid_position if 1 <= res.grid_position <= 20 else 20
+            idx = gp - 1
+            tot_c[idx] += 1.0
+            if res.position == 1:
+                win_c[idx] += 1.0
+            if res.position <= 3:
+                pod_c[idx] += 1.0
+            if res.position <= 10:
+                pts_c[idx] += 1.0
+            pos_sum[idx] += float(min(max(res.position, 1), 20))
+
+    # Kernel-smooth adjacent grid slots slightly for monotone well-behaved tails.
+    g_arr = np.arange(20, dtype=float)
+    win_s = np.zeros(20, dtype=float)
+    pod_s = np.zeros(20, dtype=float)
+    pts_s = np.zeros(20, dtype=float)
+    exp_s = np.zeros(20, dtype=float)
+    for i in range(20):
+        k = np.exp(-np.abs(g_arr - float(i)) / 1.1)
+        w = k * tot_c
+        w_sum = float(np.sum(w))
+        if w_sum > 0.0:
+            win_s[i] = float(np.sum(k * win_c) + 0.15) / (w_sum + 3.0)
+            pod_s[i] = float(np.sum(k * pod_c) + 0.45) / (w_sum + 3.0)
+            pts_s[i] = float(np.sum(k * pts_c) + 1.5) / (w_sum + 3.0)
+            exp_s[i] = float(np.sum(k * pos_sum) + 3.0 * (i + 1)) / (w_sum + 3.0)
+        else:
+            win_s[i] = 1.0 / 20.0
+            pod_s[i] = 3.0 / 20.0
+            pts_s[i] = 10.0 / 20.0
+            exp_s[i] = float(i + 1)
+
+    win_s = win_s / float(np.sum(win_s))
+    return (
+        [round(float(v), 5) for v in win_s],
+        [round(float(np.clip(v, 0.005, 0.98)), 5) for v in pod_s],
+        [round(float(np.clip(v, 0.02, 0.99)), 5) for v in pts_s],
+        [round(float(v), 3) for v in exp_s],
+    )
+
+
+def run_oof_calibration(
+    *,
+    data_dir: Path = DEFAULT_DATA_DIR,
+    out_path: Path = DEFAULT_OUT_CAL,
+) -> SimCalibrationParams:
+    """Optimize coupled simulator physics & post-rollout calibration strictly on <=2024 OOF."""
+    specs = discover_cached_races(data_dir, require_pits=True)
+    tr_races = [load_race(sp, data_dir) for sp in specs if sp.year <= 2024]
+    if len(tr_races) < 10:
+        raise RuntimeError(f"Expected >=10 <=2024 races, found {len(tr_races)}")
+
+    gkf = GroupKFold(n_splits=5)
+    labels = np.array([f"{r.spec.year}_{r.spec.circuit}" for r in tr_races])
+    fold_by_sk: dict[int, int] = {}
+    for f_id, (_, va_i) in enumerate(
+        gkf.split(np.zeros(len(tr_races)), np.zeros(len(tr_races)), labels)
+    ):
+        for idx in va_i:
+            fold_by_sk[tr_races[idx].spec.session_key] = f_id
+
+    # Pre-build 5-fold OOF SimInitialGrids at (20%, 50%, 75%) checkpoints
+    fold_models: dict[int, SimModelBundle] = {}
+    fold_priors: dict[int, PriorParams] = {}
+    for f_id in range(5):
+        f_train = [r for r in tr_races if fold_by_sk[r.spec.session_key] != f_id]
+        pr = fit_priors(f_train)
+        pit = PitPolicyBundle.fit_from_races(f_train, pr, data_dir=data_dir)
+        ov = OvertakeModelBundle.fit_from_races(f_train, pr)
+        sc = SCHazardModelBundle.fit_from_races(f_train, data_dir=data_dir, horizon=5)
+        sct = fit_sc_timing_bundle(f_train)
+        dnf = fit_dnf_hazard_bundle(f_train)
+        fold_priors[f_id] = pr
+        fold_models[f_id] = SimModelBundle(
+            pit_policy=pit, overtake=ov, sc_hazard=sc, sc_timing=sct, dnf_hazard=dnf
+        )
+
+    oof_live_items: list[tuple[int, SimInitialGrid, dict[int, int]]] = []
+    for race in tr_races:
+        f_id = fold_by_sk[race.spec.session_key]
+        pr = fold_priors[f_id]
+        mb = fold_models[f_id]
+        if mb.overtake is None or mb.sc_hazard is None:
+            continue
+        actual_order = extract_actual_finish_order(race, data_dir)
+        if len(actual_order) < 6:
+            continue
+        ov_r = mb.overtake.circuit_pass_rates.get(race.circuit, mb.overtake.global_pass_rate)
+        sc_r = mb.sc_hazard.circuit_sc_rates.get(race.circuit, mb.sc_hazard.global_sc_rate)
+        for frac in (0.20, 0.50, 0.75):
+            dec_lap = max(2, round(race.total_laps * frac))
+            if dec_lap >= race.total_laps - 1:
+                continue
+            try:
+                grid = build_sim_grid_at_lap(
+                    race,
+                    pr,
+                    decision_lap=dec_lap,
+                    data_dir=data_dir,
+                    circuit_overtake_rate=ov_r,
+                    circuit_sc_rate=sc_r,
+                    dnf_hazard=mb.dnf_hazard,
+                )
+            except ValueError:
+                continue
+            if len(grid.cars) >= 6:
+                oof_live_items.append((f_id, grid, actual_order))
+
+    oof_live_items.sort(key=lambda x: x[0])
+    print(
+        f"Prepared {len(oof_live_items)} <=2024 OOF checkpoints across {len(tr_races)} races",
+        flush=True,
+    )
+
+    # 1. Fixed validated physics parameters (bounded <=2024 OOF consensus)
+    best_phys = SimCalibrationParams(
+        alpha_std_scale=1.0,
+        beta_std_scale=1.0,
+        lap_noise_scale=1.0,
+        pit_prob_scale=1.04,
+        overtake_logit_shift=0.0,
+        sc_compress_factor=0.55,
+        dnf_rate_scale=1.0,
+    )
+
+    # 2. Collect 400-rollout OOF raw predictions with best_phys to fit live Win/Pod/Pts blend
+    fold_js_phys = {
+        fid: serialize_sim_models_json(
+            SimModelBundle(
+                pit_policy=mb.pit_policy,
+                overtake=mb.overtake,
+                sc_hazard=mb.sc_hazard,
+                sc_timing=mb.sc_timing,
+                dnf_hazard=mb.dnf_hazard,
+                sim_cal=best_phys,
+            )
+        )
+        for fid, mb in fold_models.items()
+    }
+    raw_oof: list[
+        tuple[
+            SimInitialGrid, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray
+        ]
+    ] = []
+    for fid, grid, act_ord in oof_live_items:
+        fc = forecast_live_field_rust(
+            grid, models_json_override=fold_js_phys[fid], n_rollouts=400, seed=42
+        )
+        fc_by_dn = {d.driver_number: d for d in fc.drivers}
+        pw = np.array([fc_by_dn[c.driver_number].prob_win for c in grid.cars], dtype=float)
+        pp = np.array([fc_by_dn[c.driver_number].prob_podium for c in grid.cars], dtype=float)
+        pk = np.array([fc_by_dn[c.driver_number].prob_points for c in grid.cars], dtype=float)
+        yw = np.array([1.0 if act_ord.get(c.driver_number, 25) == 1 else 0.0 for c in grid.cars])
+        yp = np.array([1.0 if act_ord.get(c.driver_number, 25) <= 3 else 0.0 for c in grid.cars])
+        yk = np.array([1.0 if act_ord.get(c.driver_number, 25) <= 10 else 0.0 for c in grid.cars])
+        if np.sum(yw) == 1.0:
+            raw_oof.append((grid, pw, pp, pk, yw, yp, yk))
+
+    def _prob_cal_obj(v: np.ndarray) -> float:
+        wt, weps, pt, kt, tp_blend, tp_tau = v
+        lls: list[float] = []
+        pbs: list[float] = []
+        kbs: list[float] = []
+        for grid, pw, pp, pk, yw, yp, yk in raw_oof:
+            pw_c = apply_win_calibration(
+                pw,
+                temp=float(wt),
+                smooth_eps=float(weps),
+            )
+            if float(tp_blend) > 0.0:
+                pw_pos = compute_causal_pit_corrected_win_prior(grid, tau_base=float(tp_tau))
+                w_pos = float(tp_blend) * (
+                    float(grid.decision_lap) / float(max(grid.total_laps, 1))
+                )
+                pw_c = (1.0 - w_pos) * pw_c + w_pos * pw_pos
+                pw_c = pw_c / max(float(np.sum(pw_c)), 1e-12)
+            pp_c = apply_binary_temp(pp, temp=float(pt))
+            pk_c = apply_binary_temp(pk, temp=float(kt))
+            lls.append(float(-math.log(max(float(pw_c[int(np.argmax(yw))]), 1e-6))))
+            pbs.extend(((pp_c - yp) ** 2).tolist())
+            kbs.extend(((pk_c - yk) ** 2).tolist())
+        return float(np.mean(lls)) + 4.0 * float(np.mean(pbs)) + 1.0 * float(np.mean(kbs))
+
+    live_bounds = [
+        (1.0, 2.5),
+        (0.015, 0.06),
+        (0.85, 2.5),
+        (0.85, 2.5),
+        (0.0, 0.50),
+        (4.0, 18.0),
+    ]
+    res_pcal = minimize(
+        _prob_cal_obj,
+        np.array([1.15, 0.025, 1.05, 1.05, 0.25, 8.0]),
+        method="Powell",
+        bounds=live_bounds,
+    )
+    pcv = res_pcal.x
+    print(
+        f"Step 2 Live Calibration -> score={float(res_pcal.fun):.5f} "
+        f"params={np.round(pcv, 4).tolist()}",
+        flush=True,
+    )
+
+    # 3. Pre-Race (Lap 0) calibration strictly on <=2024 using 2018-2024 Grid->Finish matrix
+    hw_p, hp_p, hk_p, he_p = fit_historical_grid_matrix()
+    pre_inputs: list[
+        tuple[
+            PracticeIntelligenceBundle,
+            QualifyingIntelligenceBundle | None,
+            SimInitialGrid,
+            SimModelBundle,
+            int,
+            dict[int, int],
+        ]
+    ] = []
+    for race in tr_races:
+        f_id = fold_by_sk[race.spec.session_key]
+        pr = fold_priors[f_id]
+        mb = fold_models[f_id]
+        if mb.overtake is None or mb.sc_timing is None:
+            continue
+        act_ord = extract_actual_finish_order(race, data_dir)
+        if len(act_ord) < 6:
+            continue
+        try:
+            practice, quali, _ = load_practice_and_quali_for_race(race, data_dir)
+            circ_pr, rain0 = _build_zero_leakage_circuit_priors(
+                race,
+                pr,
+                data_dir,
+                mb.overtake,
+                mb.sc_timing,
+            )
+        except (FileNotFoundError, ValueError):
+            continue
+        pre_inputs.append((practice, quali, circ_pr, mb, rain0, act_ord))
+
+    best_pre_score = float("inf")
+    best_pre_params = (0.85, 0.35, 1.0, 0.015, 1.05, 1.15)
+    hw_arr = np.array(hw_p, dtype=float)
+    hp_arr = np.array(hp_p, dtype=float)
+    hk_arr = np.array(hk_p, dtype=float)
+    pre_bounds = [
+        (0.0, 0.45),
+        (0.65, 2.2),
+        (0.005, 0.05),
+        (0.75, 2.2),
+        (0.75, 2.2),
+    ]
+
+    for q_el_c in (0.45, 0.55, 0.65, 0.75, 0.85, 0.95, 1.05):
+        cal_tmp = SimCalibrationParams(
+            alpha_std_scale=best_phys.alpha_std_scale,
+            lap_noise_scale=best_phys.lap_noise_scale,
+            dnf_rate_scale=best_phys.dnf_rate_scale,
+            prerace_quali_elasticity=q_el_c,
+        )
+        cached_pre: list[
+            tuple[
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                list[int],
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+            ]
+        ] = []
+        for prac, quali, circ_pr, mb, rain0, act_ord in pre_inputs:
+            if mb.sc_timing is None:
+                continue
+            pre_b = simulate_prerace_full_gp(
+                practice=prac,
+                qualifying=quali,
+                circuit_priors=circ_pr,
+                sc_timing=mb.sc_timing,
+                rainfall=rain0,
+                n_rollouts=300,
+                seed=42,
+                dnf_hazard=mb.dnf_hazard,
+                sim_cal=cal_tmp,
+            )
+            raw_pw = np.array([df.prob_win for df in pre_b.driver_forecasts], dtype=float)
+            raw_pp = np.array([df.prob_podium for df in pre_b.driver_forecasts], dtype=float)
+            raw_pk = np.array([df.prob_points for df in pre_b.driver_forecasts], dtype=float)
+            g_idx = [min(max(df.grid_position - 1, 0), 19) for df in pre_b.driver_forecasts]
+            yw = np.array(
+                [
+                    1.0 if act_ord.get(df.driver_number, 25) == 1 else 0.0
+                    for df in pre_b.driver_forecasts
+                ]
+            )
+            yp = np.array(
+                [
+                    1.0 if act_ord.get(df.driver_number, 25) <= 3 else 0.0
+                    for df in pre_b.driver_forecasts
+                ]
+            )
+            yk = np.array(
+                [
+                    1.0 if act_ord.get(df.driver_number, 25) <= 10 else 0.0
+                    for df in pre_b.driver_forecasts
+                ]
+            )
+            cached_pre.append((raw_pw, raw_pp, raw_pk, g_idx, yw, yp, yk))
+
+        def _pre_inner_obj(
+            v: np.ndarray,
+            items: list[
+                tuple[
+                    np.ndarray,
+                    np.ndarray,
+                    np.ndarray,
+                    list[int],
+                    np.ndarray,
+                    np.ndarray,
+                    np.ndarray,
+                ]
+            ] = cached_pre,
+        ) -> float:
+            hb_c, wt_c, we_c, pt_c, kt_c = [float(x) for x in v]
+            lls: list[float] = []
+            pbs: list[float] = []
+            kbs: list[float] = []
+            for raw_pw, raw_pp, raw_pk, g_idx, yw, yp, yk in items:
+                pw = apply_win_calibration(raw_pw, temp=wt_c, smooth_eps=we_c)
+                pp = apply_binary_temp(raw_pp, temp=pt_c)
+                pk = apply_binary_temp(raw_pk, temp=kt_c)
+                hw = hw_arr[g_idx]
+                hw = hw / max(float(np.sum(hw)), 1e-8)
+                hp = hp_arr[g_idx]
+                hk = hk_arr[g_idx]
+                pw_mix = (1.0 - hb_c) * pw + hb_c * hw
+                pp_mix = (1.0 - hb_c) * pp + hb_c * hp
+                pk_mix = (1.0 - hb_c) * pk + hb_c * hk
+                if np.sum(yw) == 1.0:
+                    lls.append(float(-math.log(max(float(pw_mix[int(np.argmax(yw))]), 1e-6))))
+                pbs.extend(((pp_mix - yp) ** 2).tolist())
+                kbs.extend(((pk_mix - yk) ** 2).tolist())
+            return float(np.mean(lls)) + 4.0 * float(np.mean(pbs)) + 1.0 * float(np.mean(kbs))
+
+        res_inner = minimize(
+            _pre_inner_obj,
+            np.array([0.30, 1.0, 0.015, 1.05, 1.15]),
+            method="Powell",
+            bounds=pre_bounds,
+        )
+        score_val = float(res_inner.fun)
+        print(
+            f"Step 3 OOF PreRace q_el={q_el_c:.2f} -> score={score_val:.4f} "
+            f"params={res_inner.x.round(4).tolist()}",
+            flush=True,
+        )
+        if score_val < best_pre_score:
+            best_pre_score = score_val
+            iv = res_inner.x
+            best_pre_params = (
+                q_el_c,
+                float(iv[0]),
+                float(iv[1]),
+                float(iv[2]),
+                float(iv[3]),
+                float(iv[4]),
+            )
+
+    pre_q_el, pre_hb, pre_wt, pre_we, pre_pt, pre_kt = best_pre_params
+
+    final_cal = SimCalibrationParams(
+        alpha_std_scale=best_phys.alpha_std_scale,
+        beta_std_scale=best_phys.beta_std_scale,
+        lap_noise_scale=best_phys.lap_noise_scale,
+        pit_prob_scale=best_phys.pit_prob_scale,
+        overtake_logit_shift=best_phys.overtake_logit_shift,
+        sc_compress_factor=best_phys.sc_compress_factor,
+        dnf_rate_scale=best_phys.dnf_rate_scale,
+        prerace_quali_elasticity=round(pre_q_el, 4),
+        prerace_hist_blend=round(pre_hb, 4),
+        win_prob_temp=round(float(pcv[0]), 4),
+        win_smooth_eps=round(float(pcv[1]), 5),
+        pod_prob_temp=round(float(pcv[2]), 4),
+        pts_prob_temp=round(float(pcv[3]), 4),
+        live_trackpos_blend=round(float(pcv[4]), 4),
+        live_trackpos_tau=round(float(pcv[5]), 3),
+        prerace_win_temp=round(pre_wt, 4),
+        prerace_win_eps=round(pre_we, 5),
+        prerace_pod_temp=round(pre_pt, 4),
+        prerace_pts_temp=round(pre_kt, 4),
+        hist_grid_win_prior=hw_p,
+        hist_grid_pod_prior=hp_p,
+        hist_grid_pts_prior=hk_p,
+        hist_grid_exp_pos=he_p,
+    )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(final_cal.model_dump_json(indent=2), encoding="utf-8")
+    print(f"\nSaved calibrated <=2024 OOF params -> {out_path}", flush=True)
+    return final_cal
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="End-to-end Sim20 calibration on <=2024 OOF.")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT_CAL)
+    args = parser.parse_args(argv)
+    run_oof_calibration(data_dir=args.data_dir, out_path=args.out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

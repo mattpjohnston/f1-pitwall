@@ -22,11 +22,11 @@ from f1_core.models.pit_policy import (
     DryCompound,
     PitPolicyBundle,
 )
-from f1_core.models.sc_hazard import prob_to_per_lap_hazard
 from f1_core.sim.grid import (
     JointStrategyOption,
     PitWindowRegretCurve,
     SensitivityEntry,
+    SimCalibrationParams,
     SimCarInitialState,
     SimInitialGrid,
     SimModelBundle,
@@ -81,6 +81,24 @@ class _CRNWorkspace:
     u_sc: np.ndarray  # (N, L)
     u_sc_kind: np.ndarray  # (N, L)
     u_sc_dur: np.ndarray  # (N, L)
+    u_dnf: np.ndarray  # (N, L, C)
+    u_weather: np.ndarray  # (N, L)
+
+
+def _viable_laps_vec(comp_codes: np.ndarray) -> np.ndarray:
+    return np.where(
+        comp_codes == 0,
+        22.0,
+        np.where(comp_codes == 1, 32.0, np.where(comp_codes == 2, 42.0, 26.0)),
+    )
+
+
+def _shift_binary_probs(probs: np.ndarray, logit_shift: float) -> np.ndarray:
+    if abs(logit_shift) < 1e-9:
+        return np.clip(probs, 0.0, 1.0)
+    pc = np.clip(probs, 1e-6, 1.0 - 1e-6)
+    z = np.log(pc / (1.0 - pc)) + logit_shift
+    return np.asarray(1.0 / (1.0 + np.exp(-np.clip(z, -30.0, 30.0))), dtype=float)
 
 
 def _predict_batched_pit_proba(bundle: PitPolicyBundle, x_mat: np.ndarray) -> np.ndarray:
@@ -110,9 +128,13 @@ def _sample_crn_workspace(
     n_laps: int,
     seed: int,
     perturbation: SimPerturbation,
+    sim_cal: SimCalibrationParams | None = None,
 ) -> _CRNWorkspace:
+    cal = sim_cal if sim_cal is not None else SimCalibrationParams()
     rng = np.random.default_rng(seed)
     n_cars = len(grid.cars)
+    a_scale = float(np.clip(cal.alpha_std_scale, 0.1, 5.0))
+    b_scale = float(np.clip(cal.beta_std_scale, 0.1, 5.0))
 
     alpha_draws = np.empty((n_rollouts, n_cars), dtype=float)
     beta_init_draws = np.empty((n_rollouts, n_cars), dtype=float)
@@ -121,10 +143,12 @@ def _sample_crn_workspace(
     fresh_sds = np.empty(n_cars, dtype=float)
     is_dry_init = np.empty(n_cars, dtype=bool)
     for c_idx, car in enumerate(grid.cars):
-        var_a = max(car.alpha_std**2, 1e-6)
-        var_b = max(car.beta_std**2, 1e-6)
+        eff_as = car.alpha_std * a_scale
+        eff_bs = car.beta_std * b_scale
+        var_a = max(eff_as**2, 1e-6)
+        var_b = max(eff_bs**2, 1e-6)
         max_cov = 0.95 * math.sqrt(var_a * var_b)
-        cov_ab = float(np.clip(car.alpha_beta_cov, -max_cov, max_cov))
+        cov_ab = float(np.clip(car.alpha_beta_cov * a_scale * b_scale, -max_cov, max_cov))
         cov_mat = np.array([[var_a, cov_ab], [cov_ab, var_b]], dtype=float)
         draws = rng.multivariate_normal(
             np.array([car.alpha_mean, car.beta_mean], dtype=float),
@@ -138,7 +162,11 @@ def _sample_crn_workspace(
         dry_car = compound_code(car.compound) < 3
         is_dry_init[c_idx] = dry_car
         pooled_init = grid.pooled_compound_slope_mean.get(car.compound, 0.06)
-        fresh_means[c_idx] = (car.alpha_mean + car.beta_mean * age0) - pooled_init * age0
+        if dry_car and car.latent_pace_s is not None and car.latent_pace_s > 40.0:
+            comp_off = float(grid.compound_offset_vs_medium.get(car.compound, 0.0))
+            fresh_means[c_idx] = car.latent_pace_s + comp_off
+        else:
+            fresh_means[c_idx] = (car.alpha_mean + car.beta_mean * age0) - pooled_init * age0
         pace_now_var = var_a + (age0**2) * var_b + 2.0 * age0 * cov_ab
         fresh_sds[c_idx] = min(math.sqrt(max(pace_now_var, 1e-4)), 0.12)
         car_resids[:, c_idx] = (alpha_draws[:, c_idx] - car.alpha_mean) + (
@@ -167,6 +195,7 @@ def _sample_crn_workspace(
         car_resid = rng.normal(0.0, car_sd, size=(n_rollouts, n_cars))
         beta_new_draws[:, :, comp_idx] = np.clip(shared_draw + car_resid, -0.05, 0.35)
 
+    lap_sd = grid.obs_std_s * float(np.clip(cal.lap_noise_scale, 0.1, 5.0))
     pit_sd = grid.pit_stop_std_s * perturbation.stop_std_multiplier
     out_sd = grid.out_lap_penalty_std_s * perturbation.stop_std_multiplier
     return _CRNWorkspace(
@@ -174,7 +203,7 @@ def _sample_crn_workspace(
         alpha_fresh_draws=alpha_fresh_draws,
         beta_init_draws=beta_init_draws,
         beta_new_draws=beta_new_draws,
-        lap_noise=rng.normal(0.0, grid.obs_std_s, size=(n_rollouts, n_laps, n_cars)),
+        lap_noise=rng.normal(0.0, lap_sd, size=(n_rollouts, n_laps, n_cars)),
         pit_noise=rng.normal(0.0, pit_sd, size=(n_rollouts, n_laps, n_cars)),
         out_lap_noise=rng.normal(0.0, out_sd, size=(n_rollouts, n_laps, n_cars)),
         u_pit=rng.random((n_rollouts, n_laps, n_cars), dtype=np.float32),
@@ -183,28 +212,74 @@ def _sample_crn_workspace(
         u_sc=rng.random((n_rollouts, n_laps), dtype=np.float32),
         u_sc_kind=rng.random((n_rollouts, n_laps), dtype=np.float32),
         u_sc_dur=rng.random((n_rollouts, n_laps), dtype=np.float32),
+        u_dnf=rng.random((n_rollouts, n_laps, n_cars), dtype=np.float32),
+        u_weather=rng.random((n_rollouts, n_laps), dtype=np.float32),
     )
 
 
-def _sc_per_lap_hazard(
+def _sc_per_lap_hazard_vec(
     grid: SimInitialGrid,
     models: SimModelBundle,
     lap_num: int,
     perturbation: SimPerturbation,
-) -> float:
-    """Compute per-lap SC/VSC deployment hazard using regularized SCB1 when available."""
+    rainfall_now: np.ndarray,
+    prev_sc_cnt: np.ndarray,
+    last_sc_lap: np.ndarray,
+    pack_tightness: np.ndarray,
+) -> np.ndarray:
+    """Compute per-rollout per-lap SC/VSC hazard using SC-HAWKES v2 or SCB1."""
+    n = len(rainfall_now)
     if perturbation.sc_hazard_multiplier <= 0.0:
-        return 0.0
+        return np.zeros(n, dtype=float)
+    if models.sc_timing is not None:
+        sct = models.sc_timing
+        c_rate = sct.circuit_sc_rates.get(grid.circuit, sct.global_lap_rate)
+        lap_frac = float(np.clip(lap_num / float(max(grid.total_laps, 1)), 0.0, 1.0))
+        is_lap1 = 1.0 if lap_num == 1 else 0.0
+        is_lap23 = 1.0 if lap_num in (2, 3) else 0.0
+        is_late = 1.0 if lap_frac >= 0.65 else 0.0
+        dt = np.maximum(lap_num - last_sc_lap, 1).astype(float)
+        excite = np.where(
+            (prev_sc_cnt > 0) & (last_sc_lap > 0) & (dt <= 8.0),
+            np.exp(-dt / max(sct.restart_decay_tau, 0.5)),
+            0.0,
+        )
+        x_mat = np.column_stack(
+            [
+                np.full(n, is_lap1),
+                np.full(n, is_lap23),
+                np.full(n, lap_frac),
+                np.full(n, is_late),
+                np.full(n, float(np.clip(c_rate, 0.0, 0.25))),
+                (rainfall_now > 0).astype(float),
+                np.minimum(prev_sc_cnt, 3).astype(float),
+                excite,
+                np.clip(pack_tightness, 0.0, 1.0),
+            ]
+        )
+        k_use = min(len(sct.coef), x_mat.shape[1])
+        mean_a = np.asarray(sct.scaler_mean[:k_use], dtype=float)
+        scale_a = np.maximum(np.asarray(sct.scaler_scale[:k_use], dtype=float), 1e-12)
+        coef_a = np.asarray(sct.coef[:k_use], dtype=float)
+        z = sct.intercept + ((x_mat[:, :k_use] - mean_a) / scale_a) @ coef_a
+        base = np.clip(1.0 / (1.0 + np.exp(-np.clip(z, -20.0, 20.0))), 0.001, 0.65)
+        return np.asarray(np.clip(base * perturbation.sc_hazard_multiplier, 0.0, 0.65), dtype=float)
     if models.sc_hazard is not None:
         is_open = 1.0 if lap_num <= 3 else 0.0
-        x_base = np.array([[grid.circuit_sc_rate, is_open, float(grid.rainfall)]], dtype=float)
-        prob_h = float(
-            np.clip(models.sc_hazard.baseline_logistic.predict_proba(x_base)[0, 1], 0.0, 1.0)
+        x_base = np.column_stack(
+            [
+                np.full(n, grid.circuit_sc_rate),
+                np.full(n, is_open),
+                (rainfall_now > 0).astype(float),
+            ]
         )
-        base = prob_to_per_lap_hazard(prob_h, models.sc_hazard.horizon)
-    else:
-        base = grid.sc_base_per_lap
-    return float(np.clip(base * perturbation.sc_hazard_multiplier, 0.0, 0.4))
+        prob_h = np.clip(models.sc_hazard.baseline_logistic.predict_proba(x_base)[:, 1], 0.0, 1.0)
+        h_val = max(models.sc_hazard.horizon, 1)
+        base = 1.0 - np.power(1.0 - prob_h, 1.0 / float(h_val))
+        return np.asarray(np.clip(base * perturbation.sc_hazard_multiplier, 0.0, 0.4), dtype=float)
+    return np.full(
+        n, float(np.clip(grid.sc_base_per_lap * perturbation.sc_hazard_multiplier, 0.0, 0.4))
+    )
 
 
 def _fallback_rival_pit_prob(
@@ -334,6 +409,22 @@ def _run_coupled_rollouts_raw(
     last_pit = np.broadcast_to(
         np.array([c.last_pit_lap for c in grid.cars], dtype=int), (n_rollouts, n_cars)
     ).copy()
+    is_dnf = np.zeros((n_rollouts, n_cars), dtype=bool)
+    init_dnf_rate = np.array([c.dnf_rate_per_lap for c in grid.cars], dtype=float)
+    rem_soft = np.broadcast_to(
+        np.array([c.rem_new_soft for c in grid.cars], dtype=int), (n_rollouts, n_cars)
+    ).copy()
+    rem_med = np.broadcast_to(
+        np.array([c.rem_new_medium for c in grid.cars], dtype=int), (n_rollouts, n_cars)
+    ).copy()
+    rem_hard = np.broadcast_to(
+        np.array([c.rem_new_hard for c in grid.cars], dtype=int), (n_rollouts, n_cars)
+    ).copy()
+    sim_cal = models.sim_cal if models.sim_cal is not None else SimCalibrationParams()
+    heavy_rain_init = (grid.rainfall > 0) and (
+        bool(np.any(init_comp_code >= 3))
+        or (n_cars > 0 and (sum(1 for c in grid.cars if c.used_wet_ever) * 3) >= n_cars)
+    )
     unserved_pen = np.broadcast_to(
         np.array([c.unserved_penalty_s for c in grid.cars], dtype=float), (n_rollouts, n_cars)
     ).copy()
@@ -429,6 +520,13 @@ def _run_coupled_rollouts_raw(
             target_forced_lap=target_forced_lap,
             row_arange=row_arange,
             dry_mask_base=dry_mask_base,
+            is_dnf=is_dnf,
+            init_dnf_rate=init_dnf_rate,
+            rem_soft=rem_soft,
+            rem_med=rem_med,
+            rem_hard=rem_hard,
+            sim_cal=sim_cal,
+            heavy_rain_init=heavy_rain_init,
         )
     finally:
         thread_ctx.__exit__(None, None, None)
@@ -486,6 +584,13 @@ def _run_coupled_rollouts_loop(
     target_forced_lap: int,
     row_arange: np.ndarray,
     dry_mask_base: np.ndarray,
+    is_dnf: np.ndarray,
+    init_dnf_rate: np.ndarray,
+    rem_soft: np.ndarray,
+    rem_med: np.ndarray,
+    rem_hard: np.ndarray,
+    sim_cal: SimCalibrationParams,
+    heavy_rain_init: bool,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     s2_lap = second_forced_stop[0] if second_forced_stop is not None else -1
     s2_code = compound_code(second_forced_stop[1]) if second_forced_stop is not None else -1
@@ -493,6 +598,17 @@ def _run_coupled_rollouts_loop(
     hard_pit_cnt = np.full(n_rollouts, prior_w * grid.field_hard_pit_share, dtype=float)
     med_pit_cnt = np.full(n_rollouts, prior_w * grid.field_medium_pit_share, dtype=float)
     tot_dry_pit_cnt = np.full(n_rollouts, prior_w, dtype=float)
+    rainfall_now = np.full(n_rollouts, int(grid.rainfall), dtype=int)
+    active_wet_weather = np.full(n_rollouts, heavy_rain_init, dtype=bool)
+    prev_sc_cnt = np.full(n_rollouts, int(grid.prev_sc_count), dtype=int)
+    last_sc_lap = np.full(
+        n_rollouts,
+        (grid.decision_lap - grid.laps_since_sc)
+        if (grid.prev_sc_count > 0 and grid.laps_since_sc is not None)
+        else -999,
+        dtype=int,
+    )
+    p_sc_given_dnf = models.dnf_hazard.p_sc_given_dnf if models.dnf_hazard is not None else 0.35
     teammate_pairs: dict[int, list[int]] = {}
     for c_i in range(n_cars):
         teammate_pairs.setdefault(int(team_id[c_i]), []).append(c_i)
@@ -501,23 +617,17 @@ def _run_coupled_rollouts_loop(
         lap_frac = float(np.clip(ln / float(max(grid.total_laps, 1)), 0.0, 1.0))
         laps_rem = float(max(grid.total_laps - ln, 0))
 
-        # 1. Track neutralization update (SC/VSC).
-        green_now = neut_rem == 0
-        if np.any(green_now):
-            p_sc = _sc_per_lap_hazard(grid, models, ln, perturbation)
-            new_neut = green_now & (crn.u_sc[:, step] < p_sc)
-            if np.any(new_neut):
-                dur = np.where(
-                    crn.u_sc_dur[:, step] < 0.5, 2, np.where(crn.u_sc_dur[:, step] < 0.85, 3, 4)
-                )
-                neut_rem = np.where(new_neut, dur, neut_rem)
-                neut_kind = np.where(
-                    new_neut, np.where(crn.u_sc_kind[:, step] < 0.55, 2, 1), neut_kind
-                )
-        is_neut_lap = neut_rem > 0
-        is_sc_lap = (neut_rem > 0) & (neut_kind == 2)
+        # 0. Markov rainfall transition.
+        if grid.rain_transition_prob > 0.0 or grid.dry_transition_prob > 0.0:
+            uw = crn.u_weather[:, step]
+            to_rain = (rainfall_now == 0) & (uw < grid.rain_transition_prob)
+            to_dry = (rainfall_now == 1) & (uw < grid.dry_transition_prob)
+            rainfall_now = np.where(to_rain, 1, np.where(to_dry, 0, rainfall_now))
+            active_wet_weather = np.where(
+                to_rain, True, np.where(to_dry, False, active_wet_weather)
+            )
 
-        # 2. Lap-start track ordering and gaps (N, C).
+        # 2a. Lap-start track ordering, gaps, and pack tightness (N, C).
         order = np.argsort(cum_time, axis=1)
         sorted_t = np.take_along_axis(cum_time, order, axis=1)
         inv_order = np.empty_like(order)
@@ -531,6 +641,61 @@ def _run_coupled_rollouts_loop(
         gap_ahead = np.take_along_axis(gap_ahead_sorted, inv_order, axis=1)
         gap_behind = np.take_along_axis(gap_behind_sorted, inv_order, axis=1)
         race_pos = inv_order.astype(float) + 1.0
+
+        sorted_dnf = np.take_along_axis(is_dnf, order, axis=1)
+        active_pair_mask = (~sorted_dnf[:, 1:]) & (~sorted_dnf[:, :-1])
+        tight_pair_mask = active_pair_mask & (gap_ahead_sorted[:, 1:] <= 1.5)
+        n_active_pairs = np.sum(active_pair_mask, axis=1)
+        pack_tightness = np.where(
+            n_active_pairs > 0,
+            np.sum(tight_pair_mask, axis=1) / np.maximum(n_active_pairs, 1),
+            0.35,
+        )
+
+        # 0b. Causal per-lap DNF attrition.
+        any_dnf_lap = np.zeros(n_rollouts, dtype=bool)
+        if sim_cal.dnf_rate_scale > 0.0 and np.any(init_dnf_rate > 0.0):
+            rain_mult = np.where(rainfall_now[:, None] > 0, 1.35, 1.0)
+            p_dnf = np.clip(init_dnf_rate[None, :] * sim_cal.dnf_rate_scale * rain_mult, 0.0, 0.08)
+            new_dnf = (~is_dnf) & (init_dnf_rate[None, :] > 0.0) & (crn.u_dnf[:, step, :] < p_dnf)
+            if np.any(new_dnf):
+                is_dnf |= new_dnf
+                cum_time = np.where(new_dnf, cum_time + 10000.0 + laps_rem * 100.0, cum_time)
+                any_dnf_lap = np.any(new_dnf, axis=1)
+
+        # 1. Track neutralization update (DNF-coupled + SC-HAWKES v2 / SCB1).
+        green_now = neut_rem == 0
+        if np.any(green_now) and perturbation.sc_hazard_multiplier > 0.0:
+            p_sc = _sc_per_lap_hazard_vec(
+                grid,
+                models,
+                ln,
+                perturbation,
+                rainfall_now,
+                prev_sc_cnt,
+                last_sc_lap,
+                pack_tightness,
+            )
+            if np.any(any_dnf_lap):
+                p_sc = np.where(
+                    any_dnf_lap,
+                    np.maximum(p_sc, p_sc_given_dnf * perturbation.sc_hazard_multiplier),
+                    p_sc,
+                )
+            p_sc = np.clip(p_sc, 0.0, 0.75)
+            new_neut = green_now & (crn.u_sc[:, step] < p_sc)
+            if np.any(new_neut):
+                dur = np.where(
+                    crn.u_sc_dur[:, step] < 0.5, 2, np.where(crn.u_sc_dur[:, step] < 0.85, 3, 4)
+                )
+                neut_rem = np.where(new_neut, dur, neut_rem)
+                neut_kind = np.where(
+                    new_neut, np.where(crn.u_sc_kind[:, step] < 0.55, 2, 1), neut_kind
+                )
+                prev_sc_cnt = np.where(new_neut, prev_sc_cnt + 1, prev_sc_cnt)
+                last_sc_lap = np.where(new_neut, ln + dur - 1, last_sc_lap)
+        is_neut_lap = neut_rem > 0
+        is_sc_lap = (neut_rem > 0) & (neut_kind == 2)
 
         # 3. Determine pit stops on lap ln (forced actions + calibrated ML-2 rivals).
         pits_this_lap = np.zeros((n_rollouts, n_cars), dtype=bool)
@@ -550,10 +715,20 @@ def _run_coupled_rollouts_loop(
                     forced_locked[target_idx] = True
             else:
                 forced_locked = is_forced_car
-            min_age_ok = np.where(is_neut_lap[:, None], tyre_age >= 5.0, tyre_age >= 9.0)
-            not_late_compliant = ~((laps_rem <= 4.0) & used_two_dry & (~is_neut_lap[:, None]))
+            weather_switch = (active_wet_weather[:, None] & (comp_code <= 2)) | (
+                (~active_wet_weather[:, None]) & (comp_code >= 3)
+            )
+            min_age_ok = np.where(
+                weather_switch,
+                tyre_age >= 1.0,
+                np.where(is_neut_lap[:, None], tyre_age >= 5.0, tyre_age >= 9.0),
+            )
+            not_late_compliant = ~(
+                (laps_rem <= 4.0) & used_two_dry & (~is_neut_lap[:, None]) & (~weather_switch)
+            )
             rival_eligible = (
-                (~forced_locked[None, :])
+                (~is_dnf)
+                & (~forced_locked[None, :])
                 & (~just_pitted_prev)
                 & (stint_num <= 3.5)
                 & min_age_ok
@@ -580,6 +755,7 @@ def _run_coupled_rollouts_loop(
                     teammate_pitted = np.zeros(n_el, dtype=float)
                     field_same_comp_frac = np.zeros(n_el, dtype=float)
                     rejoin_cars = np.zeros(n_el, dtype=float)
+                    pack_dist_arr = np.full(n_el, 5.0, dtype=float)
 
                     for k_el in range(n_el):
                         rr_k = int(r_idx[k_el])
@@ -607,8 +783,9 @@ def _run_coupled_rollouts_loop(
                         same_pit = 0
                         my_t_now = cum_time[rr_k, cc_k]
                         rj = 0
+                        min_pack_dist = 20.0
                         for o_c in range(n_cars):
-                            if o_c == cc_k:
+                            if o_c == cc_k or bool(is_dnf[rr_k, o_c]):
                                 continue
                             if int(start_comp_code[o_c]) == sc_k:
                                 same_tot += 1
@@ -617,12 +794,27 @@ def _run_coupled_rollouts_loop(
                             g_rj = cum_time[rr_k, o_c] - my_t_now
                             if (grid.pit_lane_loss_s - 3.0) <= g_rj <= (grid.pit_lane_loss_s + 2.5):
                                 rj += 1
+                            min_pack_dist = min(min_pack_dist, abs(g_rj - grid.pit_lane_loss_s))
                         field_same_comp_frac[k_el] = (
                             float(same_pit) / float(same_tot) if same_tot > 0 else 0.0
                         )
                         rejoin_cars[k_el] = float(min(rj, 5))
+                        pack_dist_arr[k_el] = float(min(max(min_pack_dist, 0.0), 20.0))
 
-                    x_pit = np.empty((n_el, 25), dtype=float)
+                    stops_comp_el = np.maximum(stint_num[r_idx, c_idx] - 1.0, 0.0)
+                    proj_end_el = tyre_age[r_idx, c_idx] + laps_rem
+                    viable_ceil = _viable_laps_vec(c_code_el)
+                    u2_el = used_two_dry[r_idx, c_idx]
+                    viable_flag_el = (
+                        (u2_el | (c_code_el >= 3)) & (proj_end_el <= viable_ceil)
+                    ).astype(float)
+                    over_viable_el = np.maximum(0.0, proj_end_el - viable_ceil)
+                    u_threat_el = (
+                        ((gap_b_el <= 3.0) & (rival_behind_pitted > 0.5))
+                        | ((gap_b_el <= 2.2) & (tyre_age[r_idx, c_idx] >= 12.0))
+                    ).astype(float)
+
+                    x_pit = np.empty((n_el, 31), dtype=float)
                     x_pit[:, 0] = tyre_age[r_idx, c_idx]
                     x_pit[:, 1] = stint_lap[r_idx, c_idx]
                     x_pit[:, 2] = stint_num[r_idx, c_idx]
@@ -632,11 +824,11 @@ def _run_coupled_rollouts_loop(
                     x_pit[:, 6] = (c_code_el == 1).astype(float)
                     x_pit[:, 7] = (c_code_el == 2).astype(float)
                     x_pit[:, 8] = (c_code_el >= 3).astype(float)
-                    x_pit[:, 9] = used_two_dry[r_idx, c_idx].astype(float)
+                    x_pit[:, 9] = u2_el.astype(float)
                     x_pit[:, 10] = beta_curr[r_idx, c_idx]
                     x_pit[:, 11] = pace_drop_roll[r_idx, c_idx]
                     x_pit[:, 12] = is_neut_lap[r_idx].astype(float)
-                    x_pit[:, 13] = float(grid.rainfall)
+                    x_pit[:, 13] = (rainfall_now[r_idx] > 0).astype(float)
                     x_pit[:, 14] = grid.track_temp
                     x_pit[:, 15] = race_pos[r_idx, c_idx]
                     x_pit[:, 16] = gap_a_el
@@ -648,25 +840,51 @@ def _run_coupled_rollouts_loop(
                     x_pit[:, 22] = teammate_pitted
                     x_pit[:, 23] = field_same_comp_frac
                     x_pit[:, 24] = rejoin_cars
+                    x_pit[:, 25] = stops_comp_el
+                    x_pit[:, 26] = proj_end_el
+                    x_pit[:, 27] = viable_flag_el
+                    x_pit[:, 28] = over_viable_el
+                    x_pit[:, 29] = u_threat_el
+                    x_pit[:, 30] = pack_dist_arr
 
+                    n_f_pm2 = getattr(models.pit_policy.pit_model, "n_features_in_", 31)
+                    raw_p_pit = _predict_batched_pit_proba(models.pit_policy, x_pit[:, :n_f_pm2])
+                    w_sw_el = weather_switch[r_idx, c_idx]
+                    need_wet_el = active_wet_weather[r_idx] & (c_code_el <= 2)
+                    need_dry_el = (
+                        (grid.rainfall > 0) & (~active_wet_weather[r_idx]) & (c_code_el >= 3)
+                    )
+                    raw_p_pit = np.where(
+                        need_wet_el,
+                        np.maximum(raw_p_pit, 0.55),
+                        np.where(need_dry_el & w_sw_el, np.maximum(raw_p_pit, 0.25), raw_p_pit),
+                    )
                     p_pit_el = np.clip(
-                        _predict_batched_pit_proba(models.pit_policy, x_pit)
-                        * perturbation.rival_pit_multiplier,
+                        raw_p_pit * sim_cal.pit_prob_scale * perturbation.rival_pit_multiplier,
                         0.0,
                         1.0,
                     )
                     pit_draw = crn.u_pit[r_idx, step, c_idx] < p_pit_el
                     pits_this_lap[r_idx[pit_draw], c_idx[pit_draw]] = True
                 else:
+                    raw_p_all = _fallback_rival_pit_prob(
+                        tyre_age,
+                        comp_code,
+                        used_two_dry.astype(float),
+                        laps_rem,
+                        is_neut_lap[:, None].astype(float),
+                    )
+                    need_wet_all = active_wet_weather[:, None] & (comp_code <= 2)
+                    need_dry_all = (
+                        (grid.rainfall > 0) & (~active_wet_weather[:, None]) & (comp_code >= 3)
+                    )
+                    raw_p_all = np.where(
+                        need_wet_all,
+                        np.maximum(raw_p_all, 0.55),
+                        np.where(need_dry_all, np.maximum(raw_p_all, 0.25), raw_p_all),
+                    )
                     p_pit_all = np.clip(
-                        _fallback_rival_pit_prob(
-                            tyre_age,
-                            comp_code,
-                            used_two_dry.astype(float),
-                            laps_rem,
-                            is_neut_lap[:, None].astype(float),
-                        )
-                        * perturbation.rival_pit_multiplier,
+                        raw_p_all * sim_cal.pit_prob_scale * perturbation.rival_pit_multiplier,
                         0.0,
                         1.0,
                     )
@@ -689,8 +907,15 @@ def _run_coupled_rollouts_loop(
             )
         else:
             eff_age = tyre_age
-        clean_lap = alpha_curr + beta_curr * eff_age - fuel_term + crn.lap_noise[:, step, :]
-        clean_lap = np.clip(clean_lap, 55.0, 180.0)
+        rain_slick_pen = np.where(active_wet_weather[:, None] & (comp_code <= 2), 4.5, 0.0)
+        clean_lap = (
+            alpha_curr
+            + beta_curr * eff_age
+            - fuel_term
+            + rain_slick_pen
+            + crn.lap_noise[:, step, :]
+        )
+        clean_lap = np.where(is_dnf, 180.0, np.clip(clean_lap, 55.0, 180.0))
 
         lap_dur = clean_lap + np.where(
             just_pitted_prev,
@@ -698,7 +923,7 @@ def _run_coupled_rollouts_loop(
             0.0,
         )
         neut_add = np.where(is_sc_lap, _SC_PACE_ADD_S, np.where(is_neut_lap, _VSC_PACE_ADD_S, 0.0))
-        lap_dur = lap_dur + neut_add[:, None]
+        lap_dur = np.where(is_dnf, 0.0, lap_dur + neut_add[:, None])
 
         if np.any(pits_this_lap):
             pit_base = grid.pit_lane_loss_s + crn.pit_noise[:, step, :]
@@ -720,7 +945,7 @@ def _run_coupled_rollouts_loop(
             s_start_t = sorted_t
             s_fin = np.take_along_axis(cand_finish, order, axis=1)
             s_clean = np.take_along_axis(clean_lap, order, axis=1)
-            s_pit = np.take_along_axis(pits_this_lap | serve_dt_now, order, axis=1)
+            s_pit = np.take_along_axis(pits_this_lap | serve_dt_now | is_dnf, order, axis=1)
             s_age = np.take_along_axis(tyre_age, order, axis=1)
             s_comp = np.take_along_axis(comp_code, order, axis=1)
             s_speed = st_speed[order]
@@ -766,12 +991,13 @@ def _run_coupled_rollouts_loop(
                     x_ov[:, 7] = (gap_b <= 1.0).astype(float)
                     x_ov[:, 8] = grid.circuit_overtake_rate
                     x_ov[:, 9] = lap_frac
-                    x_ov[:, 10] = float(grid.rainfall)
+                    x_ov[:, 10] = (rainfall_now[br] > 0).astype(float)
                     p_pass_b, delay_b = _predict_batched_overtake(models.overtake, x_ov)
                 else:
                     p_pass_b, delay_b = _fallback_overtake(
                         gap_b, pace_b, age_d_b, grid.circuit_overtake_rate, def_drs_train
                     )
+                p_pass_b = _shift_binary_probs(p_pass_b, sim_cal.overtake_logit_shift)
 
                 pass_mat = np.ones((n_rollouts, n_cars - 1), dtype=bool)
                 delay_mat = np.zeros((n_rollouts, n_cars - 1), dtype=float)
@@ -798,15 +1024,21 @@ def _run_coupled_rollouts_loop(
             cand_finish = np.take_along_axis(s_fin, inv_order, axis=1)
 
         if np.any(is_sc_lap):
-            sc_rows = np.nonzero(is_sc_lap)[0]
-            sc_ord = np.argsort(cand_finish[sc_rows], axis=1)
-            sc_fin = np.take_along_axis(cand_finish[sc_rows], sc_ord, axis=1)
-            gaps = np.diff(sc_fin, axis=1)
-            compressed = np.where(gaps > 0.8, 0.8 + 0.55 * (gaps - 0.8), gaps)
-            sc_fin[:, 1:] = sc_fin[:, 0:1] + np.cumsum(compressed, axis=1)
-            inv_sc = np.empty_like(sc_ord)
-            inv_sc[np.arange(len(sc_rows))[:, None], sc_ord] = np.arange(n_cars)[None, :]
-            cand_finish[sc_rows] = np.take_along_axis(sc_fin, inv_sc, axis=1)
+            sc_cf = float(np.clip(sim_cal.sc_compress_factor, 0.1, 1.0))
+            for s_row in np.nonzero(is_sc_lap)[0]:
+                active_cars = [int(c) for c in order[s_row] if not bool(is_dnf[s_row, c])]
+                if len(active_cars) <= 1:
+                    continue
+                active_cars.sort(key=lambda c: cand_finish[s_row, c])
+                orig_prev = cand_finish[s_row, active_cars[0]]
+                comp_prev = orig_prev
+                for c_i in active_cars[1:]:
+                    cur_orig = cand_finish[s_row, c_i]
+                    g = max(cur_orig - orig_prev, 0.0)
+                    comp_g = 0.8 + sc_cf * (g - 0.8) if g > 0.8 else g
+                    comp_prev += comp_g
+                    cand_finish[s_row, c_i] = comp_prev
+                    orig_prev = cur_orig
 
         prev_order = order
         prev_sorted_t = sorted_t
@@ -831,12 +1063,15 @@ def _run_coupled_rollouts_loop(
             if np.any(is_s2_pit):
                 new_c[is_s2_pit] = s2_code
 
-            riv_mask = (~is_f_pit) & (~is_s2_pit)
+            is_rain_pit = active_wet_weather[pr] & (~is_f_pit) & (~is_s2_pit)
+            new_c[is_rain_pit] = 3
+
+            riv_mask = (~is_f_pit) & (~is_s2_pit) & (~is_rain_pit)
             if np.any(riv_mask):
                 rr, rc = pr[riv_mask], pc[riv_mask]
                 cc_r = comp_code[rr, rc]
                 if models.pit_policy is not None:
-                    x_cm = np.empty((len(rr), 14), dtype=float)
+                    x_cm = np.empty((len(rr), 17), dtype=float)
                     x_cm[:, 0] = (cc_r == 0).astype(float)
                     x_cm[:, 1] = (cc_r == 1).astype(float)
                     x_cm[:, 2] = (cc_r == 2).astype(float)
@@ -851,20 +1086,24 @@ def _run_coupled_rollouts_loop(
                     x_cm[:, 11] = grid.track_temp
                     x_cm[:, 12] = hard_pit_cnt[rr] / np.maximum(tot_dry_pit_cnt[rr], 1.0)
                     x_cm[:, 13] = med_pit_cnt[rr] / np.maximum(tot_dry_pit_cnt[rr], 1.0)
-                    probs_c = models.pit_policy.predict_compound_proba_ml(x_cm)
+                    x_cm[:, 14] = np.maximum(rem_soft[rr, rc], 0).astype(float)
+                    x_cm[:, 15] = np.maximum(rem_med[rr, rc], 0).astype(float)
+                    x_cm[:, 16] = np.maximum(rem_hard[rr, rc], 0).astype(float)
+                    n_fc = getattr(models.pit_policy.compound_model, "n_features_in_", 17)
+                    probs_c = models.pit_policy.predict_compound_proba_ml(x_cm[:, :n_fc])
                 else:
                     probs_c = np.broadcast_to(
                         np.array([0.20, 0.35, 0.45], dtype=float), (len(rr), 3)
                     ).copy()
 
-                if grid.rainfall == 0 and laps_rem <= TWO_COMPOUND_FINAL_STOP_LAPS:
-                    need_rule = (~used_two_dry[rr, rc]) & (~used_wet[rr, rc]) & (cc_r <= 2)
-                    if np.any(need_rule):
-                        nr_idx = np.nonzero(need_rule)[0]
-                        probs_c[nr_idx, cc_r[nr_idx]] = 0.0
-                        rsum = probs_c[nr_idx].sum(axis=1, keepdims=True)
-                        ok = rsum[:, 0] > 0.0
-                        probs_c[nr_idx[ok]] /= rsum[ok]
+                dry_late = (rainfall_now[rr] == 0) & (laps_rem <= TWO_COMPOUND_FINAL_STOP_LAPS)
+                need_rule = dry_late & (~used_two_dry[rr, rc]) & (~used_wet[rr, rc]) & (cc_r <= 2)
+                if np.any(need_rule):
+                    nr_idx = np.nonzero(need_rule)[0]
+                    probs_c[nr_idx, cc_r[nr_idx]] = 0.0
+                    rsum = probs_c[nr_idx].sum(axis=1, keepdims=True)
+                    ok = rsum[:, 0] > 0.0
+                    probs_c[nr_idx[ok]] /= rsum[ok]
 
                 u_c = crn.u_comp[rr, step, rc]
                 chosen = np.where(
@@ -876,6 +1115,15 @@ def _run_coupled_rollouts_loop(
             np.add.at(tot_dry_pit_cnt, pr, (new_c <= 2).astype(float))
             np.add.at(hard_pit_cnt, pr, (new_c == 2).astype(float))
             np.add.at(med_pit_cnt, pr, (new_c == 1).astype(float))
+            rem_soft[pr, pc] = np.where(
+                new_c == 0, np.maximum(rem_soft[pr, pc] - 1, 0), rem_soft[pr, pc]
+            )
+            rem_med[pr, pc] = np.where(
+                new_c == 1, np.maximum(rem_med[pr, pc] - 1, 0), rem_med[pr, pc]
+            )
+            rem_hard[pr, pc] = np.where(
+                new_c == 2, np.maximum(rem_hard[pr, pc] - 1, 0), rem_hard[pr, pc]
+            )
             tyre_age[pr, pc] = 0.0
             stint_lap[pr, pc] = 1.0
             stint_num[pr, pc] += 1.0
@@ -887,25 +1135,31 @@ def _run_coupled_rollouts_loop(
             used_wet[pr, pc] |= new_c >= 3
 
             # Anchor new slick intercept properly for dry stints vs wet-to-dry crossovers.
-            from_wet = prev_comp >= 3
-            dry_next_alpha = alpha_fresh[pr, pc] + (comp_off_shifted[new_c] - init_comp_off[pr, pc])
+            from_wet = (prev_comp >= 3) & (new_c <= 2)
+            to_wet = (prev_comp <= 2) & (new_c >= 3)
+            new_u = np.minimum(new_c, 2)
+            dry_next_alpha = alpha_fresh[pr, pc] + (comp_off_shifted[new_u] - init_comp_off[pr, pc])
             if np.any(from_wet):
                 curr_pace_at_pit = alpha_curr[pr, pc] + beta_curr[pr, pc] * eff_age[pr, pc]
                 drying_prog = float(np.clip((ln - grid.decision_lap) / 5.0, 0.20, 1.0))
-                crossover_shift = (
-                    0.55 * grid.wet_to_dry_pace_gain_s * drying_prog if grid.rainfall == 0 else 1.8
+                crossover_shift = np.where(
+                    rainfall_now[pr] == 0, 0.55 * grid.wet_to_dry_pace_gain_s * drying_prog, 1.8
                 )
-                wet_next_alpha = curr_pace_at_pit + crossover_shift + comp_off_shifted[new_c]
-                alpha_curr[pr, pc] = np.where(from_wet, wet_next_alpha, dry_next_alpha)
+                wet_next_alpha = curr_pace_at_pit + crossover_shift + comp_off_shifted[new_u]
+                alpha_curr[pr, pc] = np.where(
+                    from_wet,
+                    wet_next_alpha,
+                    np.where(to_wet, alpha_fresh[pr, pc] + 3.0, dry_next_alpha),
+                )
                 # Refresh anchor for any subsequent dry-to-dry stops after crossover.
                 alpha_fresh[pr, pc] = np.where(
-                    from_wet, wet_next_alpha - comp_off_shifted[new_c], alpha_fresh[pr, pc]
+                    from_wet, wet_next_alpha - comp_off_shifted[new_u], alpha_fresh[pr, pc]
                 )
                 init_comp_off[pr, pc] = np.where(from_wet, 0.0, init_comp_off[pr, pc])
             else:
-                alpha_curr[pr, pc] = dry_next_alpha
+                alpha_curr[pr, pc] = np.where(to_wet, alpha_fresh[pr, pc] + 3.0, dry_next_alpha)
 
-            beta_curr[pr, pc] = crn.beta_new_draws[pr, pc, new_c]
+            beta_curr[pr, pc] = crn.beta_new_draws[pr, pc, new_u]
 
         stay_mask = ~pits_this_lap
         tyre_age = np.where(stay_mask, tyre_age + 1.0, 0.0)
@@ -965,7 +1219,7 @@ def simulate_20car_rollouts(
     pert = perturbation if perturbation is not None else SimPerturbation()
     bundle = models if models is not None else SimModelBundle()
     n_laps = end_lap - grid.decision_lap
-    crn = _sample_crn_workspace(grid, n_rollouts, n_laps, seed, pert)
+    crn = _sample_crn_workspace(grid, n_rollouts, n_laps, seed, pert, bundle.sim_cal)
 
     forced: dict[int, tuple[int | None, DryCompound | None]] = (
         dict(extra_forced_actions) if extra_forced_actions is not None else {}
@@ -1046,7 +1300,7 @@ def sweep_pit_window_regret(
         pert: SimPerturbation,
         n_mc: int,
     ) -> tuple[list[SimRolloutSummary], list[np.ndarray]]:
-        crn = _sample_crn_workspace(grid, n_mc, n_laps, seed, pert)
+        crn = _sample_crn_workspace(grid, n_mc, n_laps, seed, pert, bundle.sim_cal)
         car = next(c for c in grid.cars if c.driver_number == driver_number)
         summaries: list[SimRolloutSummary] = []
         pos_arrays: list[np.ndarray] = []
@@ -1206,7 +1460,7 @@ def simulate_undercut_pair_probability(
     bundle = models if models is not None else SimModelBundle()
     pert = SimPerturbation(sc_hazard_multiplier=0.0)
     n_laps = eval_lap - grid.decision_lap
-    crn = _sample_crn_workspace(grid, n_rollouts, n_laps, seed, pert)
+    crn = _sample_crn_workspace(grid, n_rollouts, n_laps, seed, pert, bundle.sim_cal)
 
     idx_b = dn_to_idx[driver_b]
     idx_a = dn_to_idx[driver_a]
@@ -1300,7 +1554,7 @@ def sweep_joint_strategy_grid(
 
     bundle = models if models is not None else SimModelBundle()
     n_laps = end_lap - grid.decision_lap
-    crn = _sample_crn_workspace(grid, n_rollouts, n_laps, seed, SimPerturbation())
+    crn = _sample_crn_workspace(grid, n_rollouts, n_laps, seed, SimPerturbation(), bundle.sim_cal)
     pert = SimPerturbation()
 
     options: list[JointStrategyOption] = []

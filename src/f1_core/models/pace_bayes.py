@@ -650,6 +650,11 @@ class HierarchicalOnlineForecaster:
         self._states: dict[int, _CausalStintState] = {}
         # Stores ALL observed stints (completed and ongoing) up to current timestamp for pooling
         self._all_stints: dict[tuple[int, int], _PoolStintSummary] = {}
+        # Compound-neutral persistent driver+car latent pace posterior (mean, var) in seconds
+        self._car_latent_pace: dict[int, tuple[float, float]] = {}
+        self._recent_dry_z: list[float] = []
+        self._prerace_pace_priors: dict[int, tuple[float, float]] = {}
+        self._comp_offsets: dict[str, float] = dict(priors.compound_pace_offset_vs_medium)
 
     def reset(self, circuit: str) -> None:
         self._circuit = circuit
@@ -658,6 +663,36 @@ class HierarchicalOnlineForecaster:
         self._regime_state = _RegimeWindowState()
         self._states = {}
         self._all_stints = {}
+        self._car_latent_pace = {}
+        self._recent_dry_z = []
+        self._prerace_pace_priors = {}
+        self._comp_offsets = dict(self.priors.compound_pace_offset_vs_medium)
+
+    def set_prerace_priors(
+        self,
+        pace_priors_by_driver: dict[int, tuple[float, float]] | None = None,
+        comp_offsets: dict[str, float] | None = None,
+    ) -> None:
+        """Seed causal pre-race compound-neutral pace priors and weekend compound offsets."""
+        if comp_offsets is not None:
+            self._comp_offsets.update({k: float(v) for k, v in comp_offsets.items()})
+        if pace_priors_by_driver is not None:
+            self._prerace_pace_priors = {
+                dn: (float(m), float(max(v, 0.04))) for dn, (m, v) in pace_priors_by_driver.items()
+            }
+
+    def persistent_pace(self, driver_number: int) -> tuple[float, float] | None:
+        """Return causal compound-neutral persistent (mean_s, var) for driver_number."""
+        delta_pair = self._car_latent_pace.get(driver_number)
+        if delta_pair is not None and self._recent_dry_z:
+            field_ref = float(np.median(self._recent_dry_z[-20:]))
+            return (field_ref + delta_pair[0], delta_pair[1])
+        return self._prerace_pace_priors.get(driver_number)
+
+    def stint_clean_count(self, driver_number: int) -> int:
+        """Return count of clean laps observed in the driver's current active stint."""
+        st = self._states.get(driver_number)
+        return len(st.clean_laps) if st is not None else 0
 
     def _adjust_lap(self, lap: LapRecord) -> float:
         p = self.priors
@@ -694,6 +729,46 @@ class HierarchicalOnlineForecaster:
             ps.lap_numbers.append(lap.lap_number)
             ps.z_vals.append(z)
             ps.weights.append(1.0 / obs_r)
+
+            if lap.compound in DRY_COMPOUNDS and lap.rainfall == 0:
+                p = self.priors
+                t0 = self._race_start_temp
+                air_pen = p.dirty_air_amp_s * float(
+                    np.exp(-lap.gap_ahead_start / p.dirty_air_tau_s)
+                )
+                shrunk_air = min(0.45 * air_pen, 0.35)
+                temp_adj = p.track_temp_coef * (lap.track_temp - t0)
+                comp_off = self._comp_offsets.get(lap.compound, 0.0)
+                slope_prior, _ = p.slope_prior(self._circuit, lap.compound)
+                z_neutral = (
+                    lap.lap_duration
+                    + p.fuel_burn_s_per_lap * lap.lap_number
+                    - shrunk_air
+                    - temp_adj
+                    - comp_off
+                    - max(slope_prior, 0.0) * float(lap.tyre_age)
+                )
+                obs_var_k = obs_r + 0.015 * float(lap.tyre_age)
+                self._recent_dry_z.append(float(z_neutral))
+                if len(self._recent_dry_z) > 60:
+                    del self._recent_dry_z[:-40]
+                field_ref = float(np.median(self._recent_dry_z[-20:]))
+                if abs(z_neutral - field_ref) <= 4.5:
+                    delta_obs = float(np.clip(z_neutral - field_ref, -3.5, 3.5))
+                    prev = self._car_latent_pace.get(lap.driver_number)
+                    if prev is None:
+                        self._car_latent_pace[lap.driver_number] = (
+                            delta_obs,
+                            max(obs_var_k, 0.25),
+                        )
+                    else:
+                        m_prev, v_prev = prev
+                        v_pred = min(v_prev + 0.008, 0.6)
+                        k_gain = v_pred / (v_pred + obs_var_k)
+                        innov = float(np.clip(delta_obs - m_prev, -1.2, 1.2))
+                        m_new = float(np.clip(m_prev + k_gain * innov, -3.5, 3.5))
+                        v_new = max((1.0 - k_gain) * v_pred, 0.02)
+                        self._car_latent_pace[lap.driver_number] = (m_new, float(v_new))
 
     def _pooled_compound_prior(
         self,
@@ -775,12 +850,31 @@ class HierarchicalOnlineForecaster:
 
     @staticmethod
     def _local_level(ps: _PoolStintSummary, slope_b: float, is_wet: bool) -> float:
-        alpha = 0.80 if is_wet else 0.55
         lvl = ps.z_vals[0] - slope_b * ps.ages[0]
+        if is_wet:
+            alpha = 0.80
+            for k in range(1, len(ps.ages)):
+                obs_lvl = ps.z_vals[k] - slope_b * ps.ages[k]
+                gain = 1.0 if abs(obs_lvl - lvl) > 2.0 else alpha
+                lvl = gain * obs_lvl + (1.0 - gain) * lvl
+            return float(lvl)
+        # Huber-clipped EMA on dry laps prevents single outlier laps from snapping lvl,
+        # while 2 consecutive >2.0s shifts in the same direction confirm a true track-drying step.
+        prev_jump_sign = 0
         for k in range(1, len(ps.ages)):
             obs_lvl = ps.z_vals[k] - slope_b * ps.ages[k]
-            gain = 1.0 if abs(obs_lvl - lvl) > 2.0 else alpha
-            lvl = gain * obs_lvl + (1.0 - gain) * lvl
+            raw_diff = obs_lvl - lvl
+            if abs(raw_diff) > 2.0:
+                sign = 1 if raw_diff > 0.0 else -1
+                if sign == prev_jump_sign:
+                    lvl = obs_lvl
+                    prev_jump_sign = 0
+                    continue
+                prev_jump_sign = sign
+            else:
+                prev_jump_sign = 0
+            delta = float(np.clip(raw_diff, -0.75, 0.75))
+            lvl += 0.35 * delta
         return float(lvl)
 
     def posterior(self, driver_number: int) -> tuple[np.ndarray, np.ndarray] | None:

@@ -210,11 +210,17 @@ def fit_and_benchmark_tyre_cliff(
     holdout_2026: list[RaceData],
     priors: PriorParams,
     seed: int = 42,
+    race_weights: dict[int, float] | None = None,
 ) -> tuple[TyreCliffSurvivalBundle, SurvivalBenchmarkReport]:
     """Fit CLIFF-DS0 & CLIFF-GBDT strictly on train_races, gate on unseen 2025 & 2026."""
     x_tr, y_tr, g_tr = extract_cliff_risk_dataset(train_races, priors)
     x_25, y_25, _ = extract_cliff_risk_dataset(holdout_2025, priors)
     x_26, y_26, _ = extract_cliff_risk_dataset(holdout_2026, priors)
+    sw = (
+        np.array([race_weights.get(int(sk), 1.0) for sk in g_tr], dtype=float)
+        if race_weights is not None
+        else None
+    )
 
     with threadpool_limits(limits=1):
         ds0 = Pipeline(
@@ -223,7 +229,10 @@ def fit_and_benchmark_tyre_cliff(
                 ("clf", LogisticRegression(C=0.25, max_iter=500)),
             ]
         )
-        ds0.fit(x_tr, y_tr)
+        if sw is not None:
+            ds0.fit(x_tr, y_tr, clf__sample_weight=sw)
+        else:
+            ds0.fit(x_tr, y_tr)
 
         # Out-of-fold Platt calibration strictly inside training races
         n_splits = min(5, max(2, len(np.unique(g_tr))))
@@ -238,7 +247,7 @@ def fit_and_benchmark_tyre_cliff(
                 l2_regularization=4.0,
                 random_state=seed,
             )
-            m_cv.fit(x_tr[tr_i], y_tr[tr_i])
+            m_cv.fit(x_tr[tr_i], y_tr[tr_i], sample_weight=sw[tr_i] if sw is not None else None)
             oof_raw[va_i] = m_cv.predict_proba(x_tr[va_i])[:, 1]
 
         oof_clip = np.clip(oof_raw, 1e-6, 1.0 - 1e-6)
@@ -256,7 +265,7 @@ def fit_and_benchmark_tyre_cliff(
             l2_regularization=4.0,
             random_state=seed,
         )
-        gbdt.fit(x_tr, y_tr)
+        gbdt.fit(x_tr, y_tr, sample_weight=sw)
 
     def _pred_gbdt(xm: np.ndarray) -> np.ndarray:
         raw = np.clip(gbdt.predict_proba(xm)[:, 1], 1e-6, 1.0 - 1e-6)

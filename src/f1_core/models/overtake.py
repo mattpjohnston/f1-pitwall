@@ -511,6 +511,7 @@ class OvertakeModelBundle:
         train_observations: list[BattleObservation],
         circuit_pass_rates: dict[str, float] | None = None,
         global_pass_rate: float | None = None,
+        label_weights: dict[str, float] | None = None,
     ) -> OvertakeModelBundle:
         """Fit baseline and GBDT overtake and blocked-lap delay models on training observations."""
         if not train_observations:
@@ -521,12 +522,29 @@ class OvertakeModelBundle:
         if np.unique(y_pass).size < 2:
             raise ValueError("train_observations must contain both pass and non-pass outcomes")
 
+        w_pass = (
+            np.array(
+                [label_weights.get(obs.race_label, 1.0) for obs in train_observations],
+                dtype=float,
+            )
+            if label_weights is not None
+            else None
+        )
+
         blocked_obs = [obs for obs in train_observations if obs.overtook == 0]
         if len(blocked_obs) < 2:
             raise ValueError("train_observations must contain at least 2 blocked-lap rows")
         x_blocked_full = observations_to_matrix(blocked_obs)
         y_blocked_raw = np.array([obs.attacker_delay_s for obs in blocked_obs], dtype=float)
         y_blocked_clipped = np.clip(y_blocked_raw, DELAY_TRAIN_CLIP_LO, DELAY_TRAIN_CLIP_HI)
+        w_blocked = (
+            np.array(
+                [label_weights.get(obs.race_label, 1.0) for obs in blocked_obs],
+                dtype=float,
+            )
+            if label_weights is not None
+            else None
+        )
 
         x_pass_base = x_full[:, _PASS_BASELINE_IDX]
         x_delay_base = x_blocked_full[:, _DELAY_BASELINE_IDX]
@@ -537,7 +555,10 @@ class OvertakeModelBundle:
                 ("clf", LogisticRegression(C=1.0, max_iter=500)),
             ]
         )
-        pass_baseline.fit(x_pass_base, y_pass)
+        if w_pass is not None:
+            pass_baseline.fit(x_pass_base, y_pass, clf__sample_weight=w_pass)
+        else:
+            pass_baseline.fit(x_pass_base, y_pass)
 
         pass_min_leaf = min(35, max(5, len(y_pass) // 10))
         pass_model = HistGradientBoostingClassifier(
@@ -548,7 +569,7 @@ class OvertakeModelBundle:
             l2_regularization=5.0,
             random_state=42,
         )
-        pass_model.fit(x_full, y_pass)
+        pass_model.fit(x_full, y_pass, sample_weight=w_pass)
 
         delay_baseline = Pipeline(
             [
@@ -556,7 +577,10 @@ class OvertakeModelBundle:
                 ("reg", Ridge(alpha=10.0)),
             ]
         )
-        delay_baseline.fit(x_delay_base, y_blocked_clipped)
+        if w_blocked is not None:
+            delay_baseline.fit(x_delay_base, y_blocked_clipped, reg__sample_weight=w_blocked)
+        else:
+            delay_baseline.fit(x_delay_base, y_blocked_clipped)
 
         delay_min_leaf = min(35, max(5, int(y_blocked_clipped.size) // 10))
         delay_model = HistGradientBoostingRegressor(
@@ -567,7 +591,7 @@ class OvertakeModelBundle:
             l2_regularization=5.0,
             random_state=42,
         )
-        delay_model.fit(x_blocked_full, y_blocked_clipped)
+        delay_model.fit(x_blocked_full, y_blocked_clipped, sample_weight=w_blocked)
 
         pass_scale, pass_bias = _fit_overtake_platt_calibrator(
             train_observations, use_baseline=False
@@ -603,6 +627,7 @@ class OvertakeModelBundle:
         priors: PriorParams,
         max_gap_s: float = 2.0,
         shrink_k: float = 25.0,
+        race_weights: dict[int, float] | None = None,
     ) -> OvertakeModelBundle:
         """Fit circuit pass rates (LORO on train) and both ML/baseline model pairs."""
         race_rates, circ_rates, global_rate = fit_loro_circuit_overtake_rates(
@@ -616,7 +641,20 @@ class OvertakeModelBundle:
             max_gap_s=max_gap_s,
             race_pass_rates=race_rates,
         )
-        return cls.fit(train_obs, circuit_pass_rates=circ_rates, global_pass_rate=global_rate)
+        label_weights = (
+            {
+                f"{r.spec.year}_{r.spec.circuit}": race_weights.get(r.spec.session_key, 1.0)
+                for r in train_races
+            }
+            if race_weights is not None
+            else None
+        )
+        return cls.fit(
+            train_obs,
+            circuit_pass_rates=circ_rates,
+            global_pass_rate=global_rate,
+            label_weights=label_weights,
+        )
 
     def predict(self, features: BattleFeatures) -> OvertakePrediction:
         """Predict pass probability and expected blocked-lap delay for one battle."""

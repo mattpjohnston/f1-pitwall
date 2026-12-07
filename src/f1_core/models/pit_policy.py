@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 import numpy as np
@@ -19,6 +20,7 @@ from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 
 from f1_core.core.types import DRY_COMPOUNDS, WET_COMPOUNDS, RaceData
+from f1_core.ingest.practice import compute_weekend_tyre_allocation
 from f1_core.metrics import (
     brier_score,
     cluster_bootstrap_binary_diff,
@@ -36,6 +38,13 @@ _COMPOUND_TO_IDX: dict[str, int] = {comp: idx for idx, comp in enumerate(DRY_COM
 TWO_COMPOUND_FINAL_STOP_LAPS = 25.0
 DEFAULT_FIELD_HARD_PIT_SHARE = 0.5
 DEFAULT_FIELD_MEDIUM_PIT_SHARE = 0.35
+COMPOUND_VIABLE_LAPS: dict[str, float] = {
+    "SOFT": 22.0,
+    "MEDIUM": 32.0,
+    "HARD": 42.0,
+    "INTERMEDIATE": 26.0,
+    "WET": 26.0,
+}
 
 SIMPLE_FEATURES: tuple[str, ...] = (
     "tyre_age",
@@ -75,6 +84,12 @@ RELATIONAL_FEATURES: tuple[str, ...] = (
     "teammate_pitted_recent",
     "field_same_comp_pit_frac",
     "rejoin_traffic_cars",
+    "stops_completed",
+    "projected_end_tyre_age",
+    "viable_to_end_flag",
+    "laps_over_viable",
+    "undercut_threat",
+    "gap_to_pit_loss_pack",
 )
 
 ALL_FEATURES: tuple[str, ...] = OWN_CAR_FEATURES + RELATIONAL_FEATURES
@@ -102,6 +117,9 @@ COMPOUND_FEATURES: tuple[str, ...] = (
     "track_temp",
     "field_hard_pit_share",
     "field_medium_pit_share",
+    "rem_new_soft",
+    "rem_new_medium",
+    "rem_new_hard",
 )
 
 _COMPOUND_BASELINE_IDX: tuple[int, ...] = tuple(
@@ -149,6 +167,15 @@ class PitPolicyFeatures(BaseModel):
         default=DEFAULT_FIELD_MEDIUM_PIT_SHARE, ge=0.0, le=1.0, allow_inf_nan=False
     )
     used_wet_compound_ever: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    stops_completed: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    projected_end_tyre_age: float = Field(default=20.0, ge=0.0, allow_inf_nan=False)
+    viable_to_end_flag: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    laps_over_viable: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    undercut_threat: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    gap_to_pit_loss_pack: float = Field(default=5.0, ge=0.0, allow_inf_nan=False)
+    rem_new_soft: float = Field(default=1.0, ge=0.0, le=8.0, allow_inf_nan=False)
+    rem_new_medium: float = Field(default=1.0, ge=0.0, le=4.0, allow_inf_nan=False)
+    rem_new_hard: float = Field(default=1.0, ge=0.0, le=2.0, allow_inf_nan=False)
 
     def to_simple_array(self) -> np.ndarray:
         """Return feature vector ordered by SIMPLE_FEATURES."""
@@ -216,6 +243,12 @@ class PitPolicyFeatures(BaseModel):
                 self.teammate_pitted_recent,
                 self.field_same_comp_pit_frac,
                 self.rejoin_traffic_cars,
+                self.stops_completed,
+                self.projected_end_tyre_age,
+                self.viable_to_end_flag,
+                self.laps_over_viable,
+                self.undercut_threat,
+                self.gap_to_pit_loss_pack,
             ],
             dtype=float,
         )
@@ -238,6 +271,9 @@ class PitPolicyFeatures(BaseModel):
                 self.track_temp,
                 self.field_hard_pit_share,
                 self.field_medium_pit_share,
+                self.rem_new_soft,
+                self.rem_new_medium,
+                self.rem_new_hard,
             ],
             dtype=float,
         )
@@ -305,6 +341,7 @@ class PitHazardRow:
 def build_pit_hazard_dataset(
     races: list[RaceData],
     priors: PriorParams,
+    data_dir: Path | None = None,
 ) -> list[PitHazardRow]:
     """Extract strictly causal car-lap features predicting pit entry on lap t+1."""
     rows: list[PitHazardRow] = []
@@ -312,6 +349,12 @@ def build_pit_hazard_dataset(
     for race in races:
         m1 = HierarchicalOnlineForecaster(priors, pooling_mode="team_adaptive")
         m1.reset(race.circuit)
+        race_dir = (
+            data_dir / f"{race.spec.year}_{race.spec.session_key}_{race.circuit.replace(' ', '_')}"
+            if data_dir is not None
+            else None
+        )
+        weekend_alloc = compute_weekend_tyre_allocation(race_dir)
         sorted_laps = sorted(race.laps, key=lambda x: (x.finish_ts, x.driver_number))
         by_dl = {(lp.driver_number, lp.lap_number): lp for lp in sorted_laps}
         pits_by_dl = {(p.driver_number, p.lap_number): p for p in race.pits}
@@ -336,11 +379,18 @@ def build_pit_hazard_dataset(
         field_dry_pits_total = 0
         field_dry_pits_hard = 0
         field_dry_pits_medium = 0
+        race_new_sets: dict[int, dict[str, int]] = {}
+        seen_race_stints: set[tuple[int, int]] = set()
 
         for lp in sorted_laps:
             m1.observe(lp)
             dn = lp.driver_number
             team_by_driver[dn] = lp.team_name
+            if (dn, lp.stint_number) not in seen_race_stints:
+                seen_race_stints.add((dn, lp.stint_number))
+                if lp.compound in DRY_COMPOUNDS and lp.tyre_age <= 1:
+                    cnts = race_new_sets.setdefault(dn, {"SOFT": 0, "MEDIUM": 0, "HARD": 0})
+                    cnts[lp.compound] += 1
 
             while pit_cursor < len(sorted_pits) and sorted_pits[pit_cursor].pit_ts <= lp.finish_ts:
                 prec = sorted_pits[pit_cursor]
@@ -471,6 +521,7 @@ def build_pit_hazard_dataset(
 
             # Rejoin traffic density estimated causally from lap t-1 crossing spacing.
             rejoin_cars = 0
+            min_pack_dist = 20.0
             my_prev = by_dl.get((dn, lp.lap_number - 1))
             if my_prev is not None:
                 for b_ts, b_dn in prev_order:
@@ -479,6 +530,7 @@ def build_pit_hazard_dataset(
                     g = b_ts - my_prev.finish_ts
                     if (pit_lane_est - 3.0) <= g <= (pit_lane_est + 2.5):
                         rejoin_cars += 1
+                    min_pack_dist = min(min_pack_dist, abs(g - pit_lane_est))
 
             comp_soft = 1.0 if lp.compound == "SOFT" else 0.0
             comp_med = 1.0 if lp.compound == "MEDIUM" else 0.0
@@ -486,9 +538,29 @@ def build_pit_hazard_dataset(
             is_wet = 1.0 if lp.compound in ("INTERMEDIATE", "WET") else 0.0
             lap_frac = float(np.clip(lp.lap_number / float(max(race.total_laps, 1)), 0.0, 1.0))
             laps_rem = float(max(race.total_laps - lp.lap_number, 0))
+            t_age = float(max(lp.tyre_age, 0))
+            proj_end_age = t_age + laps_rem
+            viable_ceil = COMPOUND_VIABLE_LAPS.get(lp.compound, 32.0)
+            viable_flag = (
+                1.0 if ((used_two > 0.5 or is_wet > 0.5) and proj_end_age <= viable_ceil) else 0.0
+            )
+            over_viable = float(max(0.0, proj_end_age - viable_ceil))
+            u_threat = (
+                1.0
+                if (
+                    (gap_behind_prev <= 3.0 and rival_behind_pitted > 0.5)
+                    or (gap_behind_prev <= 2.2 and t_age >= 12.0)
+                )
+                else 0.0
+            )
+            alloc_pre = weekend_alloc.get(dn, {"SOFT": 2, "MEDIUM": 2, "HARD": 2})
+            r_used = race_new_sets.get(dn, {"SOFT": 0, "MEDIUM": 0, "HARD": 0})
+            rem_s = float(max(0, min(8, alloc_pre.get("SOFT", 2) - r_used.get("SOFT", 0))))
+            rem_m = float(max(0, min(4, alloc_pre.get("MEDIUM", 2) - r_used.get("MEDIUM", 0))))
+            rem_h = float(max(0, min(2, alloc_pre.get("HARD", 2) - r_used.get("HARD", 0))))
 
             features = PitPolicyFeatures(
-                tyre_age=float(max(lp.tyre_age, 0)),
+                tyre_age=t_age,
                 stint_lap=float(max(lp.stint_lap, 0)),
                 stint_number=float(max(lp.stint_number, 1)),
                 lap_fraction=lap_frac,
@@ -519,6 +591,15 @@ def build_pit_hazard_dataset(
                 field_hard_pit_share=field_hard_share,
                 field_medium_pit_share=field_medium_share,
                 used_wet_compound_ever=1.0 if dn in used_wet_drivers else 0.0,
+                stops_completed=float(max(lp.stint_number - 1, 0)),
+                projected_end_tyre_age=proj_end_age,
+                viable_to_end_flag=viable_flag,
+                laps_over_viable=over_viable,
+                undercut_threat=u_threat,
+                gap_to_pit_loss_pack=float(np.clip(min_pack_dist, 0.0, 20.0)),
+                rem_new_soft=rem_s,
+                rem_new_medium=rem_m,
+                rem_new_hard=rem_h,
             )
 
             rows.append(
@@ -595,6 +676,7 @@ def _apply_two_compound_rule(
 
 def _fit_pit_hazard_models(
     train_rows: list[PitHazardRow],
+    row_weights: np.ndarray | None = None,
 ) -> tuple[Pipeline, HistGradientBoostingClassifier, HistGradientBoostingClassifier, float]:
     if not train_rows:
         raise ValueError("train_rows must not be empty")
@@ -612,7 +694,10 @@ def _fit_pit_hazard_models(
             ("clf", LogisticRegression(C=1.0, max_iter=500)),
         ]
     )
-    pb0.fit(x_tr_simple, y_tr)
+    if row_weights is not None:
+        pb0.fit(x_tr_simple, y_tr, clf__sample_weight=row_weights)
+    else:
+        pb0.fit(x_tr_simple, y_tr)
 
     pit_min_leaf = min(40, max(5, len(y_tr) // 10))
     pm1 = HistGradientBoostingClassifier(
@@ -623,7 +708,7 @@ def _fit_pit_hazard_models(
         l2_regularization=3.0,
         random_state=42,
     )
-    pm1.fit(x_tr_own, y_tr)
+    pm1.fit(x_tr_own, y_tr, sample_weight=row_weights)
 
     pm2 = HistGradientBoostingClassifier(
         max_depth=4,
@@ -633,7 +718,7 @@ def _fit_pit_hazard_models(
         l2_regularization=3.0,
         random_state=42,
     )
-    pm2.fit(x_tr_full, y_tr)
+    pm2.fit(x_tr_full, y_tr, sample_weight=row_weights)
 
     return pb0, pm1, pm2, float(np.mean(y_tr))
 
@@ -650,6 +735,7 @@ def _filter_dry_pit_rows(rows: list[PitHazardRow]) -> list[PitHazardRow]:
 
 def _fit_compound_models(
     train_rows: list[PitHazardRow],
+    label_weights: dict[str, float] | None = None,
 ) -> tuple[Pipeline, HistGradientBoostingClassifier, dict[str, float]]:
     dry_pits = _filter_dry_pit_rows(train_rows)
     if not dry_pits:
@@ -661,6 +747,11 @@ def _fit_compound_models(
 
     x_comp = np.vstack([r.compound_x for r in dry_pits])
     x_comp_base = x_comp[:, _COMPOUND_BASELINE_IDX]
+    cw = (
+        np.array([label_weights.get(r.race_label, 1.0) for r in dry_pits], dtype=float)
+        if label_weights is not None
+        else None
+    )
 
     cb0 = Pipeline(
         [
@@ -668,7 +759,10 @@ def _fit_compound_models(
             ("clf", LogisticRegression(C=1.0, max_iter=500)),
         ]
     )
-    cb0.fit(x_comp_base, y_comp)
+    if cw is not None:
+        cb0.fit(x_comp_base, y_comp, clf__sample_weight=cw)
+    else:
+        cb0.fit(x_comp_base, y_comp)
 
     comp_min_leaf = min(15, max(2, len(y_comp) // 10))
     cm1 = HistGradientBoostingClassifier(
@@ -679,7 +773,7 @@ def _fit_compound_models(
         l2_regularization=4.0,
         random_state=42,
     )
-    cm1.fit(x_comp, y_comp)
+    cm1.fit(x_comp, y_comp, sample_weight=cw)
 
     total = float(len(y_comp))
     priors_map: dict[str, float] = {
@@ -847,10 +941,19 @@ class PitPolicyBundle:
     compound_baseline_temperature: float = 1.0
 
     @classmethod
-    def fit(cls, train_rows: list[PitHazardRow]) -> PitPolicyBundle:
+    def fit(
+        cls,
+        train_rows: list[PitHazardRow],
+        label_weights: dict[str, float] | None = None,
+    ) -> PitPolicyBundle:
         """Fit pit-trigger hazard, next-compound models, and grouped OOF calibrators."""
-        pb0, pm1, pm2, pit_rate = _fit_pit_hazard_models(train_rows)
-        cb0, cm1, comp_priors = _fit_compound_models(train_rows)
+        row_weights = (
+            np.array([label_weights.get(r.race_label, 1.0) for r in train_rows], dtype=float)
+            if label_weights is not None
+            else None
+        )
+        pb0, pm1, pm2, pit_rate = _fit_pit_hazard_models(train_rows, row_weights=row_weights)
+        cb0, cm1, comp_priors = _fit_compound_models(train_rows, label_weights=label_weights)
         pit_scale, pit_bias = _fit_pit_platt_calibrator(train_rows, use_own_only=False)
         pit_own_scale, pit_own_bias = _fit_pit_platt_calibrator(train_rows, use_own_only=True)
         comp_temp = _fit_compound_temperature_calibrator(train_rows, use_baseline=False)
@@ -876,10 +979,20 @@ class PitPolicyBundle:
         cls,
         train_races: list[RaceData],
         priors: PriorParams,
+        race_weights: dict[int, float] | None = None,
+        data_dir: Path | None = None,
     ) -> PitPolicyBundle:
         """Build causal dataset from train_races and fit all pit-policy models."""
-        train_rows = build_pit_hazard_dataset(train_races, priors)
-        return cls.fit(train_rows)
+        train_rows = build_pit_hazard_dataset(train_races, priors, data_dir=data_dir)
+        label_weights = (
+            {
+                f"{r.spec.year}_{r.spec.circuit}": race_weights.get(r.spec.session_key, 1.0)
+                for r in train_races
+            }
+            if race_weights is not None
+            else None
+        )
+        return cls.fit(train_rows, label_weights=label_weights)
 
     def predict(
         self,

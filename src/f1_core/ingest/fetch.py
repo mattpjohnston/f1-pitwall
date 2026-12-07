@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import time
 from datetime import UTC, datetime
@@ -13,10 +14,10 @@ import httpx
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from f1_core.core.types import RaceSpec, SplitName
-from f1_core.ingest.manifest import ENDPOINTS, RACES
+from f1_core.ingest.manifest import ENDPOINTS, RACES, discover_cached_races
 
 BASE_URL = "https://api.openf1.org/v1"
-DEFAULT_DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 PRACTICE_ENDPOINTS: tuple[str, ...] = ("laps", "stints")
 
 
@@ -28,13 +29,14 @@ class _SessionSummary(BaseModel):
     session_name: str = ""
     circuit_short_name: str = "Unknown"
     date_start: str = ""
+    date_end: str = ""
     is_cancelled: bool = False
 
 
 _SESSION_LIST_ADAPTER: TypeAdapter[list[_SessionSummary]] = TypeAdapter(list[_SessionSummary])
 
 
-def _get_bytes(client: httpx.Client, path: str, max_retries: int = 5) -> bytes:
+def _get_bytes(client: httpx.Client, path: str, max_retries: int = 6) -> bytes:
     for attempt in range(max_retries):
         try:
             resp = client.get(path)
@@ -42,7 +44,7 @@ def _get_bytes(client: httpx.Client, path: str, max_retries: int = 5) -> bytes:
                 # OpenF1 returns 404 {"detail": "No results found."} for empty/unrecorded tables.
                 return b"[]"
             if resp.status_code == 429 and attempt + 1 < max_retries:
-                wait_s = 5.0 * (attempt + 1)
+                wait_s = min(60.0, 2.5 * (2**attempt))
                 print(f"  429 rate-limited on {path}; sleeping {wait_s:.1f}s...", flush=True)
                 time.sleep(wait_s)
                 continue
@@ -50,7 +52,7 @@ def _get_bytes(client: httpx.Client, path: str, max_retries: int = 5) -> bytes:
             return resp.content
         except httpx.HTTPError as err:
             if attempt + 1 < max_retries:
-                wait_s = 3.0 * (attempt + 1)
+                wait_s = min(30.0, 3.0 * (attempt + 1))
                 print(f"  transient error {err}; retrying in {wait_s:.1f}s...", flush=True)
                 time.sleep(wait_s)
                 continue
@@ -190,6 +192,149 @@ def discover_all_season_races(
     return out
 
 
+def _atomic_write(path: Path, raw: bytes) -> None:
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_bytes(raw)
+    tmp_path.replace(path)
+
+
+def _load_or_fetch_sessions_index(
+    client: httpx.Client,
+    year: int,
+    data_dir: Path,
+    delay_s: float,
+) -> list[_SessionSummary]:
+    cache_path = data_dir / f"_sessions_index_{year}.json"
+    if cache_path.is_file() and cache_path.stat().st_size > 2:
+        return _SESSION_LIST_ADAPTER.validate_json(cache_path.read_bytes())
+    raw = _get_bytes(client, f"/sessions?year={year}")
+    _atomic_write(cache_path, raw)
+    time.sleep(delay_s)
+    return _SESSION_LIST_ADAPTER.validate_json(raw)
+
+
+def fetch_weekend_sessions(
+    client: httpx.Client,
+    data_dir: Path = DEFAULT_DATA_DIR,
+    delay_s: float = 2.05,
+    quali_only: bool = False,
+) -> dict[str, int]:
+    """Idempotently cache Qualifying, starting grid, and FP1/FP2/FP3 for all cached races."""
+    races = discover_cached_races(data_dir, require_pits=False)
+    years = sorted({r.year for r in races})
+    sessions_by_sk: dict[int, _SessionSummary] = {}
+    by_meeting: dict[int, list[_SessionSummary]] = {}
+    for yr in years:
+        for s in _load_or_fetch_sessions_index(client, yr, data_dir, delay_s):
+            sessions_by_sk[s.session_key] = s
+            by_meeting.setdefault(s.meeting_key, []).append(s)
+
+    stats: dict[str, int] = {
+        "races": len(races),
+        "quali_ok": 0,
+        "starting_grid_ok": 0,
+        "fp1_ok": 0,
+        "fp2_ok": 0,
+        "fp3_ok": 0,
+    }
+
+    def _fetch_if_missing(out_path: Path, endpoint: str) -> bool:
+        if out_path.is_file() and out_path.stat().st_size > 2:
+            return True
+        if out_path.is_file() and out_path.name == "starting_grid.json":
+            return False
+        raw = _get_bytes(client, endpoint)
+        _atomic_write(out_path, raw)
+        time.sleep(delay_s)
+        return out_path.stat().st_size > 2
+
+    # First pass: local practice copies + Qualifying + starting_grid across all races.
+    meeting_sessions_map: list[tuple[RaceSpec, Path, dict[str, _SessionSummary]]] = []
+    for race in races:
+        rdir = _race_dir(race, data_dir)
+        race_sess = sessions_by_sk.get(race.session_key)
+        if race_sess is None:
+            continue
+        m_map = {
+            s.session_name: s
+            for s in by_meeting.get(race_sess.meeting_key, [])
+            if not s.is_cancelled
+        }
+        meeting_sessions_map.append((race, rdir, m_map))
+
+        # Copy existing practice_laps/stints locally to matching fp1/fp2 without API calls.
+        pmeta_p = rdir / "practice_meta.json"
+        if pmeta_p.is_file():
+            pmeta = json.loads(pmeta_p.read_text(encoding="utf-8"))
+            pname = str(pmeta.get("session_name", ""))
+            tag = "fp2" if pname == "Practice 2" else ("fp1" if pname == "Practice 1" else None)
+            if tag is not None:
+                for kind in ("laps", "stints"):
+                    src = rdir / f"practice_{kind}.json"
+                    dst = rdir / f"{tag}_{kind}.json"
+                    if src.is_file() and src.stat().st_size > 2 and not dst.is_file():
+                        shutil.copy2(src, dst)
+
+        q_sess = m_map.get("Qualifying")
+        if q_sess is not None:
+            qmeta_p = rdir / "quali_meta.json"
+            if not qmeta_p.is_file():
+                _atomic_write(
+                    qmeta_p,
+                    json.dumps(
+                        {
+                            "session_key": q_sess.session_key,
+                            "year": race.year,
+                            "circuit": race.circuit,
+                            "date_start": q_sess.date_start,
+                            "date_end": q_sess.date_end,
+                        },
+                        indent=2,
+                    ).encode("utf-8"),
+                )
+            q_laps_ok = _fetch_if_missing(
+                rdir / "quali_laps.json", f"/laps?session_key={q_sess.session_key}"
+            )
+            _fetch_if_missing(
+                rdir / "quali_stints.json", f"/stints?session_key={q_sess.session_key}"
+            )
+            sg_ok = _fetch_if_missing(
+                rdir / "starting_grid.json", f"/starting_grid?session_key={q_sess.session_key}"
+            )
+            if q_laps_ok:
+                stats["quali_ok"] += 1
+            if sg_ok:
+                stats["starting_grid_ok"] += 1
+
+    print(
+        f"Qualifying pass complete: quali={stats['quali_ok']}/{len(races)}, "
+        f"starting_grid={stats['starting_grid_ok']}/{len(races)}",
+        flush=True,
+    )
+    if quali_only:
+        return stats
+
+    # Second pass: FP1 / FP2 / FP3 laps & stints.
+    for _race, rdir, m_map in meeting_sessions_map:
+        for s_name, tag in (("Practice 1", "fp1"), ("Practice 2", "fp2"), ("Practice 3", "fp3")):
+            ps = m_map.get(s_name)
+            if ps is None:
+                continue
+            ok_laps = _fetch_if_missing(
+                rdir / f"{tag}_laps.json", f"/laps?session_key={ps.session_key}"
+            )
+            _fetch_if_missing(rdir / f"{tag}_stints.json", f"/stints?session_key={ps.session_key}")
+            if ok_laps:
+                stats[f"{tag}_ok"] += 1
+
+    print(
+        f"Practice pass complete: fp1={stats['fp1_ok']}, fp2={stats['fp2_ok']}, "
+        f"fp3={stats['fp3_ok']}",
+        flush=True,
+    )
+    return stats
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Polite idempotent OpenF1 snapshot fetcher.")
     parser.add_argument(
@@ -202,6 +347,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Also fetch matching FP2 (or FP1 on sprint weekends) laps & stints.",
     )
+    parser.add_argument(
+        "--weekend-sessions",
+        action="store_true",
+        help="Cache Qualifying, starting_grid, and FP1/FP2/FP3 for all cached races.",
+    )
+    parser.add_argument(
+        "--quali-only",
+        action="store_true",
+        help="When used with --weekend-sessions, fetch Qualifying and starting_grid only.",
+    )
     args = parser.parse_args(argv)
 
     data_dir = DEFAULT_DATA_DIR
@@ -213,6 +368,11 @@ def main(argv: list[str] | None = None) -> int:
         timeout=timeout,
         headers={"User-Agent": "f1_core-research/0.2"},
     ) as client:
+        if args.weekend_sessions:
+            stats = fetch_weekend_sessions(client, data_dir=data_dir, quali_only=args.quali_only)
+            print(f"Weekend sessions summary: {json.dumps(stats)}", flush=True)
+            print(f"Done in {time.monotonic() - t0:.1f}s.", flush=True)
+            return 0
         races = discover_all_season_races(client) if args.all_seasons else list(RACES)
 
         practice_map: dict[int, tuple[int, str]] = {}

@@ -38,6 +38,7 @@ SC_TIMING_FEATURES: tuple[str, ...] = (
     "rainfall",
     "prev_sc_count",
     "restart_excite",
+    "pack_tightness",
 )
 
 _RESTART_DECAY_TAU = 2.5
@@ -117,6 +118,7 @@ def _feature_row(
     rainfall: int,
     prev_sc_count: int,
     laps_since_sc: int | None,
+    pack_tightness: float = 0.35,
 ) -> np.ndarray:
     is_lap1 = 1.0 if lap == 1 else 0.0
     is_lap2_3 = 1.0 if lap in (2, 3) else 0.0
@@ -137,6 +139,7 @@ def _feature_row(
             1.0 if rainfall > 0 else 0.0,
             float(min(prev_sc_count, 3)),
             excite,
+            float(np.clip(pack_tightness, 0.0, 1.0)),
         ],
         dtype=np.float64,
     )
@@ -182,9 +185,19 @@ def _build_lap_targets(
             else circuit_rates.get(race.circuit, global_rate)
         )
         rain_by_lap: dict[int, int] = {}
+        finishes_by_lap: dict[int, list[float]] = {}
         for lp in race.laps:
             if lp.rainfall > 0:
                 rain_by_lap[lp.lap_number] = 1
+            finishes_by_lap.setdefault(lp.lap_number, []).append(lp.finish_ts)
+        pack_by_lap: dict[int, float] = {}
+        for lnum, ts_list in finishes_by_lap.items():
+            if len(ts_list) >= 4:
+                s_ts = sorted(ts_list)
+                tight = sum(
+                    1 for idx in range(1, len(s_ts)) if 0.0 <= (s_ts[idx] - s_ts[idx - 1]) <= 1.5
+                )
+                pack_by_lap[lnum] = float(tight / (len(s_ts) - 1))
 
         sc_intervals = _extract_sc_lap_intervals(race)
         sc_starts = {s for s, _ in sc_intervals}
@@ -199,6 +212,7 @@ def _build_lap_targets(
             if lap not in active_neut_laps:
                 rain_now = rain_by_lap.get(max(1, lap - 1), 0)
                 laps_since = (lap - last_sc_end) if last_sc_end is not None else None
+                pack_t = 0.65 if lap == 1 else pack_by_lap.get(max(1, lap - 1), 0.35)
                 x = _feature_row(
                     lap=lap,
                     total_laps=race.total_laps,
@@ -206,6 +220,7 @@ def _build_lap_targets(
                     rainfall=rain_now,
                     prev_sc_count=prev_sc_count,
                     laps_since_sc=laps_since,
+                    pack_tightness=pack_t,
                 )
                 y_now = 1 if lap in sc_starts else 0
                 y_rem = 1 if any(s >= lap for s in sc_starts) else 0
@@ -253,6 +268,7 @@ class SCTimingModelBundle(BaseModel):
         rainfall: int = 0,
         prev_sc_count: int = 0,
         laps_since_sc: int | None = None,
+        pack_tightness: float = 0.35,
     ) -> float:
         c_rate = self.circuit_sc_rates.get(circuit, self.global_lap_rate)
         x = _feature_row(
@@ -262,9 +278,10 @@ class SCTimingModelBundle(BaseModel):
             rainfall=rainfall,
             prev_sc_count=prev_sc_count,
             laps_since_sc=laps_since_sc,
+            pack_tightness=pack_tightness,
         )
         z = self.intercept
-        for i in range(len(self.coef)):
+        for i in range(min(len(self.coef), len(x))):
             sc = self.scaler_scale[i] if self.scaler_scale[i] > 1e-9 else 1.0
             z += self.coef[i] * ((float(x[i]) - self.scaler_mean[i]) / sc)
         p = 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, z))))
@@ -279,6 +296,7 @@ class SCTimingModelBundle(BaseModel):
         rainfall: int = 0,
         prev_sc_count: int = 0,
         laps_since_last_sc: int | None = None,
+        pack_tightness: float = 0.35,
     ) -> SafetyCarForecast:
         """Forecast remaining-race SC odds and lap-by-lap next-SC distribution from current_lap."""
         c_rate = self.circuit_sc_rates.get(circuit, self.global_lap_rate)
@@ -320,6 +338,7 @@ class SCTimingModelBundle(BaseModel):
                 rainfall=rainfall,
                 prev_sc_count=prev_sc_count,
                 laps_since_sc=eff_since,
+                pack_tightness=pack_tightness,
             )
             pmf = surv * h
             surv *= 1.0 - h
@@ -370,6 +389,55 @@ class SCTimingModelBundle(BaseModel):
             expected_next_lap=expected_lap,
             lap_profile=profile,
         )
+
+
+def fit_sc_timing_bundle(
+    train_races: list[RaceData],
+    *,
+    shrink_k: float = 150.0,
+    race_weights: dict[int, float] | None = None,
+) -> SCTimingModelBundle:
+    """Train SC-HAWKES strictly on the given training races (zero holdout access)."""
+    loro_rates, full_rates, global_rate = fit_loro_circuit_sc_rates(train_races, shrink_k=shrink_k)
+    train_rows = _build_lap_targets(train_races, full_rates, global_rate, race_rates=loro_rates)
+
+    x_train = np.vstack([r.x for r in train_rows])
+    y_train = np.array([r.y_sc_this_lap for r in train_rows], dtype=int)
+    sample_weight: np.ndarray | None = None
+    if race_weights is not None:
+        sk_by_label = {f"{r.spec.year}_{r.spec.circuit}": r.spec.session_key for r in train_races}
+        sample_weight = np.array(
+            [race_weights.get(sk_by_label.get(r.race_label, -1), 1.0) for r in train_rows],
+            dtype=float,
+        )
+
+    hawkes_pipe = Pipeline(
+        [
+            ("scale", StandardScaler()),
+            ("clf", LogisticRegression(C=0.25, max_iter=500)),
+        ]
+    )
+    if sample_weight is not None:
+        hawkes_pipe.fit(x_train, y_train, clf__sample_weight=sample_weight)
+    else:
+        hawkes_pipe.fit(x_train, y_train)
+
+    scaler = hawkes_pipe.named_steps["scale"]
+    clf = hawkes_pipe.named_steps["clf"]
+    if not isinstance(scaler, StandardScaler) or not isinstance(clf, LogisticRegression):
+        raise TypeError("Unexpected pipeline step types in SC-HAWKES model")
+    if scaler.mean_ is None or scaler.scale_ is None:
+        raise RuntimeError("StandardScaler was not fitted")
+    mean_arr = np.asarray(scaler.mean_, dtype=float)
+    scale_arr = np.asarray(scaler.scale_, dtype=float)
+    return SCTimingModelBundle(
+        global_lap_rate=round(global_rate, 6),
+        circuit_sc_rates={k: round(v, 6) for k, v in full_rates.items()},
+        scaler_mean=[round(float(v), 6) for v in mean_arr],
+        scaler_scale=[round(float(v), 6) for v in scale_arr],
+        coef=[round(float(v), 6) for v in clf.coef_[0]],
+        intercept=round(float(clf.intercept_[0]), 6),
+    )
 
 
 def fit_and_benchmark_sc_timing(

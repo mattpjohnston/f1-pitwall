@@ -32,7 +32,7 @@ from f1_core.models.pace_hybrid import (
     OnlineACI,
     compute_hybrid_scale,
 )
-from f1_core.models.pit_policy import PitPolicyBundle, PitPolicyFeatures
+from f1_core.models.pit_policy import COMPOUND_VIABLE_LAPS, PitPolicyBundle, PitPolicyFeatures
 from f1_core.models.sc_timing import SCTimingModelBundle
 
 
@@ -273,6 +273,25 @@ class StrategyEngine:
             if len(car.recent_clean_laps) >= 3
             else 0.0
         )
+        proj_end_age = float(lp.tyre_age) + laps_rem
+        viable_ceil = COMPOUND_VIABLE_LAPS.get(comp, 38.0)
+        is_wet = comp in WET_COMPOUNDS
+        viable_flag = 1.0 if ((used_dry >= 2 or is_wet) and proj_end_age <= viable_ceil) else 0.0
+        laps_over_v = max(0.0, proj_end_age - viable_ceil)
+        undercut_thr = (
+            1.0
+            if (
+                (rival_ahead_pit > 0.5 and lp.gap_ahead_finish <= 4.5)
+                or (rival_behind_pit > 0.5 and gap_behind <= 4.5)
+            )
+            else 0.0
+        )
+        rejoin_gaps = [
+            abs(o.last_lap.finish_ts - rejoin_ts)
+            for o in ordered
+            if o.last_lap.driver_number != lp.driver_number
+        ]
+        gap_pack = float(min(min(rejoin_gaps), 15.0)) if rejoin_gaps else 10.0
 
         feats = PitPolicyFeatures(
             tyre_age=float(lp.tyre_age),
@@ -283,7 +302,7 @@ class StrategyEngine:
             comp_soft=1.0 if comp == "SOFT" else 0.0,
             comp_medium=1.0 if comp == "MEDIUM" else 0.0,
             comp_hard=1.0 if comp == "HARD" else 0.0,
-            is_wet_compound=1.0 if comp in WET_COMPOUNDS else 0.0,
+            is_wet_compound=1.0 if is_wet else 0.0,
             used_two_dry_compounds=1.0 if used_dry >= 2 else 0.0,
             m1_slope_mean=deg_m,
             pace_drop_last_3=float(np.clip(pace_drop, -3.0, 5.0)),
@@ -306,6 +325,12 @@ class StrategyEngine:
             used_wet_compound_ever=1.0
             if any(c in WET_COMPOUNDS for c in car.used_compounds)
             else 0.0,
+            stops_completed=float(car.stops_completed),
+            projected_end_tyre_age=proj_end_age,
+            viable_to_end_flag=viable_flag,
+            laps_over_viable=laps_over_v,
+            undercut_threat=undercut_thr,
+            gap_to_pit_loss_pack=gap_pack,
         )
         return round(self.pit_policy.predict(feats).pit_next_lap_prob, 4)
 

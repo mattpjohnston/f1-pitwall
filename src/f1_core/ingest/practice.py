@@ -176,3 +176,33 @@ def load_practice_priors(
         long_run_slope=lr_slopes,
         n_long_runs=n_lrs,
     )
+
+
+def compute_weekend_tyre_allocation(race_dir: Path | None) -> dict[int, dict[str, int]]:
+    """Derive remaining unused dry tyre sets (SOFT/MEDIUM/HARD) before lights out."""
+    if race_dir is None or not race_dir.exists():
+        return {}
+    fp3_p = race_dir / "fp3_stints.json"
+    is_sprint = fp3_p.exists() and len(load_stints_json(fp3_p)) == 0
+    base_alloc = (
+        {"SOFT": 6, "MEDIUM": 4, "HARD": 2} if is_sprint else {"SOFT": 8, "MEDIUM": 3, "HARD": 2}
+    )
+    used_new: dict[int, dict[str, int]] = {}
+    stint_files = ["fp1_stints.json", "fp2_stints.json", "fp3_stints.json", "quali_stints.json"]
+    if not (race_dir / "fp2_stints.json").exists() and (race_dir / "practice_stints.json").exists():
+        stint_files[1] = "practice_stints.json"
+    for fname in stint_files:
+        fpath = race_dir / fname
+        if not fpath.exists():
+            continue
+        for st in load_stints_json(fpath):
+            comp = (st.compound or "").upper()
+            if comp not in DRY_COMPOUNDS:
+                continue
+            if (st.tyre_age_at_start or 0) <= 1:
+                counts = used_new.setdefault(st.driver_number, {"SOFT": 0, "MEDIUM": 0, "HARD": 0})
+                counts[comp] += 1
+    return {
+        dn: {c: max(0, base_alloc[c] - used_new[dn][c]) for c in ("SOFT", "MEDIUM", "HARD")}
+        for dn in used_new
+    }

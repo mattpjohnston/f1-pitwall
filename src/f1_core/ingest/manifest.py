@@ -67,7 +67,11 @@ def discover_cached_races(
             continue
         if (rdir / "laps.json").stat().st_size <= 2 or (rdir / "stints.json").stat().st_size <= 2:
             continue
-        if require_pits and (rdir / "pit.json").stat().st_size <= 2:
+        if (
+            require_pits
+            and (rdir / "pit.json").stat().st_size <= 2
+            and (rdir / "stints.json").stat().st_size <= 2
+        ):
             continue
         raw = json.loads(meta_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):

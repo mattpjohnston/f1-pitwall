@@ -231,6 +231,12 @@ def test_rust_evaluates_trained_models_within_1e6_and_matches_fitted_rollouts() 
             rng.integers(0, 2, size=12).astype(float),
             rng.uniform(0.0, 1.0, size=12),
             rng.integers(0, 4, size=12).astype(float),
+            rng.integers(0, 3, size=12).astype(float),
+            rng.uniform(15.0, 60.0, size=12),
+            rng.integers(0, 2, size=12).astype(float),
+            rng.uniform(0.0, 25.0, size=12),
+            rng.integers(0, 2, size=12).astype(float),
+            rng.uniform(0.0, 15.0, size=12),
         ]
     )
     x_cm = np.column_stack(
@@ -249,6 +255,9 @@ def test_rust_evaluates_trained_models_within_1e6_and_matches_fitted_rollouts() 
             np.full(12, 31.0),
             np.full(12, 0.5),
             np.full(12, 0.35),
+            rng.integers(0, 4, size=12).astype(float),
+            rng.integers(0, 3, size=12).astype(float),
+            rng.integers(0, 2, size=12).astype(float),
         ]
     )
     x_ov = np.column_stack(

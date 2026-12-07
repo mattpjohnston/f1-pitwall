@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 
-use crate::models::SimSerializedModels;
+use crate::models::{SimCalibrationParams, SimSerializedModels, shift_binary_prob};
 use crate::types::{
     JointStrategyOption, LiveDriverForecast, LiveRaceFieldForecast, NashDuelCell,
     NashPitDuelResult, PitWindowRegretCurve, SensitivityEntry, SimInitialGrid, SimPerturbation,
@@ -19,6 +19,16 @@ const DRIVE_THROUGH_PENALTY_S: f64 = 20.0;
 const FIA_TWO_COMPOUND_PENALTY_S: f64 = 30.0;
 const TWO_COMPOUND_FINAL_STOP_LAPS: f64 = 25.0;
 const DRY_COMPOUNDS: [&str; 3] = ["SOFT", "MEDIUM", "HARD"];
+
+#[inline]
+fn viable_laps_for_code(cc: i32) -> f64 {
+    match cc {
+        0 => 22.0,
+        1 => 32.0,
+        2 => 42.0,
+        _ => 26.0,
+    }
+}
 
 struct FastRng {
     inner: ChaCha8Rng,
@@ -74,27 +84,34 @@ struct CrnWorkspace {
     u_sc: Vec<f32>,              // (R * L)
     u_sc_kind: Vec<f32>,         // (R * L)
     u_sc_dur: Vec<f32>,          // (R * L)
+    u_dnf: Vec<f32>,             // (R * L * C)
+    u_weather: Vec<f32>,         // (R * L)
 }
 
 impl CrnWorkspace {
-    fn sample(
+    fn sample_calibrated(
         grid: &SimInitialGrid,
         n_rollouts: usize,
         n_laps: usize,
         seed: u64,
         pert: &SimPerturbation,
+        cal: &SimCalibrationParams,
     ) -> Self {
         let mut rng = FastRng::from_seed(seed);
         let n_cars = grid.cars.len();
         let mut alpha_draws = vec![0.0_f64; n_rollouts * n_cars];
         let mut alpha_fresh_draws = vec![0.0_f64; n_rollouts * n_cars];
         let mut beta_init_draws = vec![0.0_f64; n_rollouts * n_cars];
+        let a_scale = cal.alpha_std_scale.clamp(0.1, 5.0);
+        let b_scale = cal.beta_std_scale.clamp(0.1, 5.0);
 
         for (c_idx, car) in grid.cars.iter().enumerate() {
-            let var_a = (car.alpha_std * car.alpha_std).max(1e-6);
-            let var_b = (car.beta_std * car.beta_std).max(1e-6);
+            let eff_as = car.alpha_std * a_scale;
+            let eff_bs = car.beta_std * b_scale;
+            let var_a = (eff_as * eff_as).max(1e-6);
+            let var_b = (eff_bs * eff_bs).max(1e-6);
             let max_cov = 0.95 * (var_a * var_b).sqrt();
-            let cov_ab = car.alpha_beta_cov.clamp(-max_cov, max_cov);
+            let cov_ab = (car.alpha_beta_cov * a_scale * b_scale).clamp(-max_cov, max_cov);
 
             // Cholesky 2x2: [[l00, 0], [l10, l11]]
             let l00 = var_a.sqrt();
@@ -102,13 +119,26 @@ impl CrnWorkspace {
             let l11 = (var_b - l10 * l10).max(1e-8).sqrt();
 
             let age0 = car.tyre_age as f64;
-            let is_dry = compound_code(&car.compound) < 3;
+            let comp_c = compound_code(&car.compound);
+            let is_dry = comp_c < 3;
+            let comp_off = grid
+                .compound_offset_vs_medium
+                .get(&car.compound)
+                .copied()
+                .unwrap_or(match comp_c {
+                    0 => -0.35,
+                    2 => 0.35,
+                    _ => 0.0,
+                });
             let pooled_init = grid
                 .pooled_compound_slope_mean
                 .get(&car.compound)
                 .copied()
                 .unwrap_or(0.06);
-            let fresh_mean = (car.alpha_mean + car.beta_mean * age0) - pooled_init * age0;
+            let fresh_mean = match car.latent_pace_s {
+                Some(lp) if is_dry && lp > 40.0 => lp + comp_off,
+                _ => (car.alpha_mean + car.beta_mean * age0) - pooled_init * age0,
+            };
             let pace_now_var = var_a + age0 * age0 * var_b + 2.0 * age0 * cov_ab;
             let fresh_sd = pace_now_var.max(1e-4).sqrt().min(0.12);
 
@@ -160,6 +190,7 @@ impl CrnWorkspace {
             }
         }
 
+        let lap_sd = grid.obs_std_s * cal.lap_noise_scale.clamp(0.1, 5.0);
         let pit_sd = grid.pit_stop_std_s * pert.stop_std_multiplier;
         let out_sd = grid.out_lap_penalty_std_s * pert.stop_std_multiplier;
         let total_rlc = n_rollouts * n_laps * n_cars;
@@ -172,7 +203,7 @@ impl CrnWorkspace {
         let mut u_comp = Vec::with_capacity(total_rlc);
         let mut u_pass = Vec::with_capacity(total_rlc);
         for _ in 0..total_rlc {
-            lap_noise.push(rng.normal(0.0, grid.obs_std_s) as f32);
+            lap_noise.push(rng.normal(0.0, lap_sd) as f32);
             pit_noise.push(rng.normal(0.0, pit_sd) as f32);
             out_lap_noise.push(rng.normal(0.0, out_sd) as f32);
             u_pit.push(rng.uniform_01() as f32);
@@ -187,6 +218,14 @@ impl CrnWorkspace {
             u_sc.push(rng.uniform_01() as f32);
             u_sc_kind.push(rng.uniform_01() as f32);
             u_sc_dur.push(rng.uniform_01() as f32);
+        }
+        let mut u_dnf = Vec::with_capacity(total_rlc);
+        for _ in 0..total_rlc {
+            u_dnf.push(rng.uniform_01() as f32);
+        }
+        let mut u_weather = Vec::with_capacity(total_rl);
+        for _ in 0..total_rl {
+            u_weather.push(rng.uniform_01() as f32);
         }
 
         Self {
@@ -206,6 +245,8 @@ impl CrnWorkspace {
             u_sc,
             u_sc_kind,
             u_sc_dur,
+            u_dnf,
+            u_weather,
         }
     }
 }
@@ -364,6 +405,16 @@ fn run_coupled_rollouts_raw(
         .collect();
     let init_last_pit: Vec<i32> = grid.cars.iter().map(|c| c.last_pit_lap).collect();
     let init_has_pitted: Vec<bool> = grid.cars.iter().map(|c| c.stint_number > 1).collect();
+    let init_dnf_rate: Vec<f64> = grid.cars.iter().map(|c| c.dnf_rate_per_lap).collect();
+    let init_rem_soft: Vec<i32> = grid.cars.iter().map(|c| c.rem_new_soft).collect();
+    let init_rem_med: Vec<i32> = grid.cars.iter().map(|c| c.rem_new_medium).collect();
+    let init_rem_hard: Vec<i32> = grid.cars.iter().map(|c| c.rem_new_hard).collect();
+    let cal = models.map(|m| m.sim_cal.clone()).unwrap_or_default();
+    let p_sc_given_dnf = models.map_or(0.35, |m| m.p_sc_given_dnf);
+    let heavy_rain_init = grid.rainfall > 0
+        && (init_comp.iter().any(|&c| c >= 3)
+            || (n_cars > 0
+                && grid.cars.iter().filter(|c| c.used_wet_ever).count() * 3 >= n_cars));
 
     let mut init_ord0: Vec<usize> = (0..n_cars).collect();
     init_ord0.sort_unstable_by(|&a, &b| {
@@ -460,10 +511,18 @@ fn run_coupled_rollouts_raw(
     let mut cand_finish = vec![0.0_f64; n_cars];
     let mut pre_fin = vec![0.0_f64; n_cars];
     let mut order: Vec<usize> = (0..n_cars).collect();
+    let mut is_dnf = vec![false; n_cars];
+    let mut rem_soft = vec![0_i32; n_cars];
+    let mut rem_med = vec![0_i32; n_cars];
+    let mut rem_hard = vec![0_i32; n_cars];
 
     for r in 0..n_rollouts {
         let base_rc = r * n_cars;
         cum_time.copy_from_slice(&init_cum);
+        is_dnf.fill(false);
+        rem_soft.copy_from_slice(&init_rem_soft);
+        rem_med.copy_from_slice(&init_rem_med);
+        rem_hard.copy_from_slice(&init_rem_hard);
         comp_code.copy_from_slice(&init_comp);
         init_comp_off.copy_from_slice(&init_comp_off_base);
         tyre_age.copy_from_slice(&init_age_arr);
@@ -497,6 +556,14 @@ fn run_coupled_rollouts_raw(
 
         let mut neut_rem: i32 = if grid.is_neutralized_now { 2 } else { 0 };
         let mut neut_kind: i32 = if grid.is_neutralized_now { 2 } else { 0 };
+        let mut rainfall_now: i32 = grid.rainfall;
+        let mut active_wet_weather: bool = heavy_rain_init;
+        let mut prev_sc_cnt: i32 = grid.prev_sc_count;
+        let mut last_sc_lap: Option<i32> = if grid.prev_sc_count > 0 {
+            grid.laps_since_sc.map(|d| grid.decision_lap - d)
+        } else {
+            None
+        };
         let mut r_traffic_delay = 0.0_f64;
         let mut r_sc_disc = false;
         let mut r_covered = false;
@@ -510,17 +577,96 @@ fn run_coupled_rollouts_raw(
             let step_rl = r * crn.n_laps + step;
             let step_rlc = step_rl * n_cars;
 
-            // 1. Neutralization hazard (SC / VSC).
-            if neut_rem == 0 && pert.sc_hazard_multiplier > 0.0 {
-                let sc_base = match models.and_then(|m| m.scb1.as_ref()) {
-                    Some(scb1) => {
-                        let is_open = if ln <= 3 { 1.0 } else { 0.0 };
-                        scb1.predict_per_lap_hazard(grid.circuit_sc_rate, is_open, grid.rainfall as f64)
-                    }
-                    None => grid.sc_base_per_lap,
+            // 0. Markov rainfall transition.
+            if rainfall_now == 0 && grid.rain_transition_prob > 0.0 {
+                if (crn.u_weather[step_rl] as f64) < grid.rain_transition_prob {
+                    rainfall_now = 1;
+                    active_wet_weather = true;
+                }
+            } else if rainfall_now == 1 && grid.dry_transition_prob > 0.0 {
+                if (crn.u_weather[step_rl] as f64) < grid.dry_transition_prob {
+                    rainfall_now = 0;
+                    active_wet_weather = false;
+                }
+            }
+
+            // 2a. Lap-start ordering, gaps, and pack tightness (used by SC-HAWKES v2).
+            for (idx, item) in order.iter_mut().enumerate() {
+                *item = idx;
+            }
+            order.sort_unstable_by(|&a, &b| {
+                cum_time[a]
+                    .partial_cmp(&cum_time[b])
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let mut tight_pairs = 0usize;
+            let mut active_pairs = 0usize;
+            for (pos, &c_i) in order.iter().enumerate() {
+                inv_order[c_i] = pos;
+                gap_ahead[c_i] = if pos > 0 {
+                    (cum_time[c_i] - cum_time[order[pos - 1]]).clamp(0.0, 30.0)
+                } else {
+                    30.0
                 };
-                let p_sc = (sc_base * pert.sc_hazard_multiplier).clamp(0.0, 0.4);
-                if (crn.u_sc[step_rl] as f64) < p_sc {
+                if pos > 0 && !is_dnf[c_i] && !is_dnf[order[pos - 1]] {
+                    active_pairs += 1;
+                    if gap_ahead[c_i] <= 1.5 {
+                        tight_pairs += 1;
+                    }
+                }
+                gap_behind[c_i] = if pos + 1 < n_cars {
+                    (cum_time[order[pos + 1]] - cum_time[c_i]).clamp(0.0, 15.0)
+                } else {
+                    15.0
+                };
+            }
+            let pack_tightness = if active_pairs > 0 {
+                (tight_pairs as f64) / (active_pairs as f64)
+            } else {
+                0.35
+            };
+
+            // 0b. Causal per-lap DNF attrition.
+            let mut any_dnf_this_lap = false;
+            if cal.dnf_rate_scale > 0.0 {
+                for c_i in 0..n_cars {
+                    if is_dnf[c_i] || init_dnf_rate[c_i] <= 0.0 {
+                        continue;
+                    }
+                    let mult = if rainfall_now > 0 { 1.35 } else { 1.0 };
+                    let p_dnf = (init_dnf_rate[c_i] * cal.dnf_rate_scale * mult).clamp(0.0, 0.08);
+                    if (crn.u_dnf[step_rlc + c_i] as f64) < p_dnf {
+                        is_dnf[c_i] = true;
+                        cum_time[c_i] += 10000.0 + laps_rem * 100.0;
+                        any_dnf_this_lap = true;
+                    }
+                }
+            }
+
+            // 1. Neutralization hazard (DNF-coupled + SC-HAWKES v2 / SCB1).
+            if neut_rem == 0 && pert.sc_hazard_multiplier > 0.0 {
+                let sc_base = if let Some(hawkes) = models.and_then(|m| m.sc_hawkes.as_ref()) {
+                    let laps_since = last_sc_lap.map(|l| (ln - l).max(1));
+                    hawkes.predict_per_lap_hazard(
+                        ln,
+                        grid.total_laps,
+                        grid.circuit_sc_rate,
+                        rainfall_now,
+                        prev_sc_cnt,
+                        laps_since,
+                        pack_tightness,
+                    )
+                } else if let Some(scb1) = models.and_then(|m| m.scb1.as_ref()) {
+                    let is_open = if ln <= 3 { 1.0 } else { 0.0 };
+                    scb1.predict_per_lap_hazard(grid.circuit_sc_rate, is_open, rainfall_now as f64)
+                } else {
+                    grid.sc_base_per_lap
+                };
+                let mut p_sc = sc_base * pert.sc_hazard_multiplier;
+                if any_dnf_this_lap {
+                    p_sc = p_sc.max(p_sc_given_dnf * pert.sc_hazard_multiplier);
+                }
+                if (crn.u_sc[step_rl] as f64) < p_sc.clamp(0.0, 0.75) {
                     let ud = crn.u_sc_dur[step_rl];
                     neut_rem = if ud < 0.5 {
                         2
@@ -530,35 +676,14 @@ fn run_coupled_rollouts_raw(
                         4
                     };
                     neut_kind = if crn.u_sc_kind[step_rl] < 0.55 { 2 } else { 1 };
+                    prev_sc_cnt += 1;
+                    last_sc_lap = Some(ln + neut_rem - 1);
                 }
             }
             let is_neut = neut_rem > 0;
             let is_sc = is_neut && neut_kind == 2;
             if is_neut {
                 r_had_sc = true;
-            }
-
-            // 2. Lap-start ordering and gaps.
-            for (idx, item) in order.iter_mut().enumerate() {
-                *item = idx;
-            }
-            order.sort_unstable_by(|&a, &b| {
-                cum_time[a]
-                    .partial_cmp(&cum_time[b])
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            for (pos, &c_i) in order.iter().enumerate() {
-                inv_order[c_i] = pos;
-                gap_ahead[c_i] = if pos > 0 {
-                    (cum_time[c_i] - cum_time[order[pos - 1]]).clamp(0.0, 30.0)
-                } else {
-                    30.0
-                };
-                gap_behind[c_i] = if pos + 1 < n_cars {
-                    (cum_time[order[pos + 1]] - cum_time[c_i]).clamp(0.0, 15.0)
-                } else {
-                    15.0
-                };
             }
 
             // 3. Pit stops for target + optional controlled rival + stochastic midfield.
@@ -592,6 +717,9 @@ fn run_coupled_rollouts_raw(
                     true
                 };
                 for c_i in 0..n_cars {
+                    if is_dnf[c_i] {
+                        continue;
+                    }
                     if c_i == target_idx && target_locked {
                         continue;
                     }
@@ -601,7 +729,11 @@ fn run_coupled_rollouts_raw(
                     if just_pitted_prev[c_i] || stint_num[c_i] > 3.5 || serve_dt_now[c_i] {
                         continue;
                     }
-                    let min_age_ok = if is_neut {
+                    let weather_switch = (active_wet_weather && comp_code[c_i] <= 2)
+                        || (!active_wet_weather && comp_code[c_i] >= 3);
+                    let min_age_ok = if weather_switch {
+                        tyre_age[c_i] >= 1.0
+                    } else if is_neut {
                         tyre_age[c_i] >= 5.0
                     } else {
                         tyre_age[c_i] >= 9.0
@@ -611,10 +743,10 @@ fn run_coupled_rollouts_raw(
                     }
                     let used_two =
                         (used_soft[c_i] as i32 + used_med[c_i] as i32 + used_hard[c_i] as i32) >= 2;
-                    if laps_rem <= 4.0 && used_two && !is_neut {
+                    if laps_rem <= 4.0 && used_two && !is_neut && !weather_switch {
                         continue;
                     }
-                    let base_p_pit = match models.and_then(|m| m.pm2.as_ref()) {
+                    let mut base_p_pit = match models.and_then(|m| m.pm2.as_ref()) {
                         Some(pm2) => {
                             let cc = comp_code[c_i];
                             let pos_s = inv_order[c_i];
@@ -654,8 +786,9 @@ fn run_coupled_rollouts_raw(
                             let mut same_pit = 0_usize;
                             let my_t_now = cum_time[c_i];
                             let mut rj_cars = 0_usize;
+                            let mut min_pack_dist = 20.0_f64;
                             for o_c in 0..n_cars {
-                                if o_c == c_i {
+                                if o_c == c_i || is_dnf[o_c] {
                                     continue;
                                 }
                                 if init_start_comp[o_c] == sc_k {
@@ -670,13 +803,31 @@ fn run_coupled_rollouts_raw(
                                 {
                                     rj_cars += 1;
                                 }
+                                min_pack_dist =
+                                    min_pack_dist.min((g_rj - grid.pit_lane_loss_s).abs());
                             }
                             let field_same_comp = if same_tot > 0 {
                                 (same_pit as f64) / (same_tot as f64)
                             } else {
                                 0.0
                             };
-                            let feat: [f64; 25] = [
+                            let stops_comp_now = (stint_num[c_i] - 1.0).max(0.0);
+                            let proj_end_age = tyre_age[c_i] + laps_rem;
+                            let viable_ceil = viable_laps_for_code(cc);
+                            let viable_flag = if (used_two || cc >= 3) && proj_end_age <= viable_ceil {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                            let over_viable = (proj_end_age - viable_ceil).max(0.0);
+                            let u_threat = if (gap_behind[c_i] <= 3.0 && rival_behind_pitted > 0.5)
+                                || (gap_behind[c_i] <= 2.2 && tyre_age[c_i] >= 12.0)
+                            {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                            let feat: [f64; 31] = [
                                 tyre_age[c_i],
                                 stint_lap[c_i],
                                 stint_num[c_i],
@@ -690,7 +841,7 @@ fn run_coupled_rollouts_raw(
                                 beta_curr[c_i],
                                 pace_drop_roll[c_i],
                                 if is_neut { 1.0 } else { 0.0 },
-                                grid.rainfall as f64,
+                                rainfall_now as f64,
                                 grid.track_temp,
                                 (pos_s + 1) as f64,
                                 gap_ahead[c_i],
@@ -702,6 +853,12 @@ fn run_coupled_rollouts_raw(
                                 teammate_pitted,
                                 field_same_comp,
                                 (rj_cars.min(5)) as f64,
+                                stops_comp_now,
+                                proj_end_age,
+                                viable_flag,
+                                over_viable,
+                                u_threat,
+                                min_pack_dist.clamp(0.0, 20.0),
                             ];
                             pm2.predict_proba(&feat)
                         }
@@ -713,7 +870,13 @@ fn run_coupled_rollouts_raw(
                             is_neut,
                         ),
                     };
-                    let p_pit = (base_p_pit * pert.rival_pit_multiplier).clamp(0.0, 1.0);
+                    if active_wet_weather && comp_code[c_i] <= 2 {
+                        base_p_pit = base_p_pit.max(0.55);
+                    } else if grid.rainfall > 0 && !active_wet_weather && comp_code[c_i] >= 3 {
+                        base_p_pit = base_p_pit.max(0.25);
+                    }
+                    let p_pit = (base_p_pit * cal.pit_prob_scale * pert.rival_pit_multiplier)
+                        .clamp(0.0, 1.0);
                     if (crn.u_pit[step_rlc + c_i] as f64) < p_pit {
                         pits_this_lap[c_i] = true;
                     }
@@ -743,15 +906,27 @@ fn run_coupled_rollouts_raw(
                 0.0
             };
             for c_i in 0..n_cars {
+                if is_dnf[c_i] {
+                    clean_lap[c_i] = 180.0;
+                    lap_dur[c_i] = 0.0;
+                    cand_finish[c_i] = cum_time[c_i];
+                    continue;
+                }
                 let ea = if comp_code[c_i] >= 3 && beta_curr[c_i] < 0.0 {
                     tyre_age[c_i].min(init_age_arr[c_i] + 5.0)
                 } else {
                     tyre_age[c_i]
                 };
                 eff_age[c_i] = ea;
+                let rain_slick_pen = if active_wet_weather && comp_code[c_i] <= 2 {
+                    4.5
+                } else {
+                    0.0
+                };
                 let cl = (alpha_curr[c_i]
                     + beta_curr[c_i] * ea
                     - fuel_term
+                    + rain_slick_pen
                     + (crn.lap_noise[step_rlc + c_i] as f64))
                     .clamp(55.0, 180.0);
                 clean_lap[c_i] = cl;
@@ -791,7 +966,9 @@ fn run_coupled_rollouts_raw(
                 for bp in 0..(n_cars - 1) {
                     let def_c = order[bp];
                     let att_c = order[bp + 1];
-                    if pits_this_lap[def_c]
+                    if is_dnf[def_c]
+                        || is_dnf[att_c]
+                        || pits_this_lap[def_c]
                         || serve_dt_now[def_c]
                         || pits_this_lap[att_c]
                         || serve_dt_now[att_c]
@@ -843,11 +1020,11 @@ fn run_coupled_rollouts_raw(
                                 if gap_b <= 1.0 { 1.0 } else { 0.0 },
                                 grid.circuit_overtake_rate,
                                 lap_frac,
-                                grid.rainfall as f64,
+                                rainfall_now as f64,
                             ];
-                            om1.predict_proba(&x_ov)
+                            shift_binary_prob(om1.predict_proba(&x_ov), cal.overtake_logit_shift)
                         }
-                        None => fb_pass,
+                        None => shift_binary_prob(fb_pass, cal.overtake_logit_shift),
                     };
                     let delay = match models.and_then(|m| m.db0.as_ref()) {
                         Some(db0) => db0.predict(&[gap_b, pace_b]).clamp(0.0, 2.5),
@@ -866,21 +1043,29 @@ fn run_coupled_rollouts_raw(
                     }
                 }
             } else if is_sc {
-                let mut sc_order = order.clone();
+                let mut sc_order: Vec<usize> =
+                    order.iter().copied().filter(|&c| !is_dnf[c]).collect();
                 sc_order.sort_unstable_by(|&a, &b| {
                     cand_finish[a]
                         .partial_cmp(&cand_finish[b])
                         .unwrap_or(std::cmp::Ordering::Equal)
                 });
-                let mut orig_prev = cand_finish[sc_order[0]];
-                let mut comp_prev = orig_prev;
-                for &c_i in &sc_order[1..] {
-                    let cur_orig = cand_finish[c_i];
-                    let g = (cur_orig - orig_prev).max(0.0);
-                    let comp_g = if g > 0.8 { 0.8 + 0.55 * (g - 0.8) } else { g };
-                    comp_prev += comp_g;
-                    cand_finish[c_i] = comp_prev;
-                    orig_prev = cur_orig;
+                if !sc_order.is_empty() {
+                    let mut orig_prev = cand_finish[sc_order[0]];
+                    let mut comp_prev = orig_prev;
+                    let sc_cf = cal.sc_compress_factor.clamp(0.1, 1.0);
+                    for &c_i in &sc_order[1..] {
+                        let cur_orig = cand_finish[c_i];
+                        let g = (cur_orig - orig_prev).max(0.0);
+                        let comp_g = if g > 0.8 {
+                            0.8 + sc_cf * (g - 0.8)
+                        } else {
+                            g
+                        };
+                        comp_prev += comp_g;
+                        cand_finish[c_i] = comp_prev;
+                        orig_prev = cur_orig;
+                    }
                 }
             }
 
@@ -902,6 +1087,9 @@ fn run_coupled_rollouts_raw(
 
             // 6. Compound switches & tyre state advance.
             for c_i in 0..n_cars {
+                if is_dnf[c_i] {
+                    continue;
+                }
                 if pits_this_lap[c_i] {
                     let prev_comp = comp_code[c_i];
                     let new_c = if c_i == target_idx && ln == forced_pit_lap && forced_next_comp >= 0
@@ -914,13 +1102,15 @@ fn run_coupled_rollouts_raw(
                         && rival_next_comp >= 0
                     {
                         rival_next_comp
+                    } else if active_wet_weather {
+                        3
                     } else {
                         let used_two =
                             (used_soft[c_i] as i32 + used_med[c_i] as i32 + used_hard[c_i] as i32)
                                 >= 2;
                         let mut probs = match models.and_then(|m| m.cm1.as_ref()) {
                             Some(cm1) => {
-                                let x_cm: [f64; 14] = [
+                                let x_cm: [f64; 17] = [
                                     if prev_comp == 0 { 1.0 } else { 0.0 },
                                     if prev_comp == 1 { 1.0 } else { 0.0 },
                                     if prev_comp == 2 { 1.0 } else { 0.0 },
@@ -935,12 +1125,15 @@ fn run_coupled_rollouts_raw(
                                     grid.track_temp,
                                     hard_pit_cnt / tot_dry_pit_cnt.max(1.0),
                                     med_pit_cnt / tot_dry_pit_cnt.max(1.0),
+                                    (rem_soft[c_i].max(0)) as f64,
+                                    (rem_med[c_i].max(0)) as f64,
+                                    (rem_hard[c_i].max(0)) as f64,
                                 ];
                                 cm1.predict_compound_probs(&x_cm)
                             }
                             None => [0.20_f64, 0.35, 0.45],
                         };
-                        if grid.rainfall == 0
+                        if rainfall_now == 0
                             && laps_rem <= TWO_COMPOUND_FINAL_STOP_LAPS
                             && !used_two
                             && !used_wet[c_i]
@@ -966,10 +1159,14 @@ fn run_coupled_rollouts_raw(
                     };
                     if new_c <= 2 {
                         tot_dry_pit_cnt += 1.0;
-                        if new_c == 2 {
-                            hard_pit_cnt += 1.0;
+                        if new_c == 0 {
+                            rem_soft[c_i] = (rem_soft[c_i] - 1).max(0);
                         } else if new_c == 1 {
                             med_pit_cnt += 1.0;
+                            rem_med[c_i] = (rem_med[c_i] - 1).max(0);
+                        } else if new_c == 2 {
+                            hard_pit_cnt += 1.0;
+                            rem_hard[c_i] = (rem_hard[c_i] - 1).max(0);
                         }
                     }
                     comp_code[c_i] = new_c;
@@ -989,10 +1186,10 @@ fn run_coupled_rollouts_raw(
                         used_wet[c_i] = true;
                     }
                     let nu = (new_c as usize).min(2);
-                    if prev_comp >= 3 {
+                    if prev_comp >= 3 && new_c <= 2 {
                         let curr_pace = alpha_curr[c_i] + beta_curr[c_i] * eff_age[c_i];
                         let drying_prog = (((ln - grid.decision_lap) as f64) / 5.0).clamp(0.20, 1.0);
-                        let crossover_shift = if grid.rainfall == 0 {
+                        let crossover_shift = if rainfall_now == 0 {
                             0.55 * grid.wet_to_dry_pace_gain_s * drying_prog
                         } else {
                             1.8
@@ -1001,6 +1198,8 @@ fn run_coupled_rollouts_raw(
                         alpha_curr[c_i] = wet_next;
                         alpha_fresh[c_i] = wet_next - comp_off_shifted[nu];
                         init_comp_off[c_i] = 0.0;
+                    } else if new_c >= 3 && prev_comp <= 2 {
+                        alpha_curr[c_i] = alpha_fresh[c_i] + 3.0;
                     } else {
                         alpha_curr[c_i] =
                             alpha_fresh[c_i] + (comp_off_shifted[nu] - init_comp_off[c_i]);
@@ -1185,12 +1384,14 @@ pub fn simulate_action(
         .iter()
         .position(|c| c.driver_number == action.driver_number)
         .ok_or_else(|| format!("Target driver {} missing from grid", action.driver_number))?;
+    let default_cal = SimCalibrationParams::default();
+    let cal_ref = models.map_or(&default_cal, |m| &m.sim_cal);
     let end_lap = grid.total_laps;
     if end_lap <= grid.decision_lap {
         return Err("total_laps must be > decision_lap".to_owned());
     }
     let n_laps = (end_lap - grid.decision_lap) as usize;
-    let crn = CrnWorkspace::sample(grid, n_rollouts, n_laps, seed, pert);
+    let crn = CrnWorkspace::sample_calibrated(grid, n_rollouts, n_laps, seed, pert, cal_ref);
     let comp_c = action.next_compound.as_deref().map(compound_code);
     let metrics = run_coupled_rollouts_raw(
         grid,
@@ -1246,9 +1447,11 @@ pub fn sweep_pit_window(
         return Err("No valid candidate pit laps in (decision_lap, total_laps)".to_owned());
     }
 
+    let default_cal = SimCalibrationParams::default();
+    let cal_ref = models.map_or(&default_cal, |m| &m.sim_cal);
     let n_laps = (end_lap - grid.decision_lap) as usize;
     let run_sweep = |p: &SimPerturbation, n_mc: usize| -> (Vec<SimRolloutSummary>, Vec<Vec<usize>>) {
-        let crn = CrnWorkspace::sample(grid, n_mc, n_laps, seed, p);
+        let crn = CrnWorkspace::sample_calibrated(grid, n_mc, n_laps, seed, p, cal_ref);
         let mut opts = Vec::with_capacity(valid_cands.len());
         let mut pos_vecs = Vec::with_capacity(valid_cands.len());
         for &pl in &valid_cands {
@@ -1517,12 +1720,10 @@ pub fn sweep_joint_strategies(
         }
     }
 
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-
+    let default_cal = SimCalibrationParams::default();
+    let cal_ref = models.map_or(&default_cal, |m| &m.sim_cal);
     let n_laps = (end_lap - grid.decision_lap) as usize;
-    let crn = CrnWorkspace::sample(grid, n_rollouts, n_laps, seed, pert);
+    let crn = CrnWorkspace::sample_calibrated(grid, n_rollouts, n_laps, seed, pert, cal_ref);
     let mut out = Vec::with_capacity(candidates.len());
 
     for (label, s1, c1, s2_opt, c2_opt) in candidates {
@@ -1638,9 +1839,11 @@ pub fn solve_nash_pit_duel(
         return Err("No valid candidate pit laps for Nash duel".to_owned());
     }
 
+    let default_cal = SimCalibrationParams::default();
+    let cal_ref = models.map_or(&default_cal, |m| &m.sim_cal);
     let k = valid_cands.len();
     let n_laps = (end_lap - grid.decision_lap) as usize;
-    let crn = CrnWorkspace::sample(grid, n_rollouts, n_laps, seed, pert);
+    let crn = CrnWorkspace::sample_calibrated(grid, n_rollouts, n_laps, seed, pert, cal_ref);
     let comp_c = compound_code(next_compound);
     let nf = n_rollouts as f64;
 
@@ -1870,6 +2073,12 @@ pub fn forecast_live_field(
         if m.db0.is_some() {
             models_active.push("ML-5 traffic".to_owned());
         }
+        if m.sc_hawkes.is_some() {
+            models_active.push("SC-HAWKES v2".to_owned());
+        }
+    }
+    if grid.cars.iter().any(|c| c.dnf_rate_per_lap > 0.0) {
+        models_active.push("DNF hazard".to_owned());
     }
 
     // Current live track order & gaps at decision_lap.
@@ -1969,8 +2178,10 @@ pub fn forecast_live_field(
         });
     }
 
+    let default_cal = SimCalibrationParams::default();
+    let cal_ref = models.map_or(&default_cal, |m| &m.sim_cal);
     let n_laps = laps_remaining as usize;
-    let crn = CrnWorkspace::sample(grid, n_rollouts, n_laps, seed, pert);
+    let crn = CrnWorkspace::sample_calibrated(grid, n_rollouts, n_laps, seed, pert, cal_ref);
     let metrics = run_coupled_rollouts_raw(
         grid,
         &crn,
@@ -2162,6 +2373,11 @@ mod tests {
                 pace_drop_last_3: 0.1,
                 stuck_in_traffic_laps: 0,
                 last_pit_lap: -99,
+                latent_pace_s: None,
+                dnf_rate_per_lap: 0.0,
+                rem_new_soft: 1,
+                rem_new_medium: 1,
+                rem_new_hard: 1,
             });
         }
         let mut offsets = BTreeMap::new();
@@ -2202,6 +2418,10 @@ mod tests {
             compound_offset_vs_medium: offsets,
             pooled_compound_slope_mean: s_mean,
             pooled_compound_slope_std: s_std,
+            prev_sc_count: 0,
+            laps_since_sc: None,
+            rain_transition_prob: 0.0,
+            dry_transition_prob: 0.03,
             cars,
         }
     }
