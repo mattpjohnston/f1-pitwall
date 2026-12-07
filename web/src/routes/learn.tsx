@@ -66,11 +66,11 @@ function FirstPrinciplesPage() {
       <AppShellNav activeRoute="learn" />
       <main {...stylex.attrs(s.main)}>
         <header {...stylex.attrs(s.hero)}>
-          <h1 {...stylex.attrs(s.title)}>First-principles field guide to F1 data science and ML</h1>
+          <h1 {...stylex.attrs(s.title)}>First-principles guide to F1 data science and ML</h1>
           <p {...stylex.attrs(s.lead)}>
-            Every model running on APEX starts from a physical race-day puzzle, exposes why naive
-            methods break on real telemetry, derives the exact mathematics step by step, and lets
-            you test the proof interactively on real Grand Prix data.
+            Each chapter starts with a race-day timing problem, shows why naive regressions fail on
+            telemetry, derives the model equations, and pairs them with a live lab using Grand Prix
+            data.
           </p>
         </header>
 

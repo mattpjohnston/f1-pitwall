@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import mimetypes
 import os
+import time
 from pathlib import Path
+from typing import Literal
 
 from litestar import Litestar, MediaType, WebSocket, get, post, websocket
 from litestar.config.cors import CORSConfig
@@ -21,6 +24,11 @@ from f1_core.core.types import RaceSpec
 from f1_core.engine import StrategyEngine
 from f1_core.ingest.loader import build_event_stream, load_race
 from f1_core.ingest.manifest import discover_cached_races
+from f1_core.ingest.openf1_live import (
+    IncrementalRaceNormalizer,
+    LiveStatusResponse,
+    OpenF1LiveClient,
+)
 from f1_core.ingest.qualifying import (
     QualiSessionMeta,
     discover_qualifying_sessions,
@@ -34,8 +42,8 @@ from f1_core.server.copilot import (
     CopilotResponse,
     run_pitwall_copilot,
 )
-from f1_core.sim.grid import NashPitDuelResult, SimInitialGrid
-from f1_core.sim.rust_accel import solve_nash_pit_duel_rust
+from f1_core.sim.grid import NashPitDuelResult, PitWindowRegretCurve, SimInitialGrid
+from f1_core.sim.rust_accel import solve_nash_pit_duel_rust, sweep_pit_window_rust
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 DEFAULT_WEB_DIR = Path(__file__).resolve().parents[3] / "web"
@@ -75,7 +83,7 @@ class CachedRaceSummary(BaseModel):
 
 
 class NashDuelRequest(BaseModel):
-    """Request payload to run the Rust coupled 20-car Nash/Stackelberg pit duel."""
+    """Request payload to run the coupled 20-car Nash/Stackelberg pit duel."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -86,6 +94,35 @@ class NashDuelRequest(BaseModel):
     next_compound: DryCompound = "HARD"
     n_rollouts: int = Field(default=200, ge=20, le=1000)
     seed: int = Field(default=42, ge=0)
+
+
+class LiveScenarioRequest(BaseModel):
+    """Request payload for instant pit-wall incident counterfactuals."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    trigger: Literal["baseline", "sc_now", "rival_boxes_now", "slow_stop", "deg_spike"]
+    grid: SimInitialGrid
+    ego_driver_number: int = Field(ge=1, le=99)
+    rival_driver_number: int | None = Field(default=None, ge=1, le=99)
+    next_compound: DryCompound = "HARD"
+    n_rollouts: int = Field(default=200, ge=40, le=600)
+    seed: int = Field(default=42, ge=0)
+
+
+class LiveScenarioResponse(BaseModel):
+    """Structured pit-wall call returned by an incident trigger."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    trigger: str
+    decision_lap: int
+    call_stamp: str
+    rationale: str
+    expected_points_delta: float
+    runtime_ms: float
+    regret_curve: PitWindowRegretCurve | None = None
+    nash_duel: NashPitDuelResult | None = None
 
 
 def _default_priors() -> PriorParams:
@@ -131,7 +168,12 @@ def _resolve_default_web_dir() -> Path:
     return built if (built / "index.html").is_file() else DEFAULT_WEB_DIR
 
 
-def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Litestar:
+def create_app(
+    data_dir: Path | None = None,
+    web_dir: Path | None = None,
+    *,
+    live_client: OpenF1LiveClient | None = None,
+) -> Litestar:
     """Construct a Litestar HTTP + WebSocket app serving causal StrategyEngine snapshots."""
     resolved_data_dir = (data_dir if data_dir is not None else DEFAULT_DATA_DIR).resolve()
     resolved_web_dir = (web_dir if web_dir is not None else _resolve_default_web_dir()).resolve()
@@ -298,15 +340,192 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Lit
             quali_dir=resolved_quali_dir,
         )
 
+    openf1_live = live_client or OpenF1LiveClient()
+
+    @get("/api/live/status")
+    async def get_live_status() -> LiveStatusResponse:
+        return await openf1_live.get_live_status()
+
+    @post("/api/live/scenario", status_code=200, sync_to_thread=False)
+    def post_live_scenario(data: JSONBody[LiveScenarioRequest]) -> LiveScenarioResponse:
+        t0 = time.perf_counter()
+        grid = data.grid
+        d_lap = grid.decision_lap
+        cands: list[int | None] = [
+            lap
+            for lap in (d_lap + 1, d_lap + 2, d_lap + 4, d_lap + 6)
+            if lap <= grid.total_laps - 2
+        ]
+        if not cands:
+            cands = [None]
+        else:
+            cands.append(None)
+
+        if data.trigger == "rival_boxes_now":
+            rival_dn = data.rival_driver_number
+            if rival_dn is None:
+                sorted_cars = sorted(grid.cars, key=lambda c: c.cum_time_s)
+                rival_dn = next(
+                    (
+                        c.driver_number
+                        for c in sorted_cars
+                        if c.driver_number != data.ego_driver_number
+                    ),
+                    data.ego_driver_number,
+                )
+            duel_cands: list[int | None] = []
+            for cand in cands:
+                if cand is not None and len(duel_cands) < 4:
+                    duel_cands.append(cand)
+            if not duel_cands:
+                duel_cands.append(min(grid.total_laps - 1, d_lap + 1))
+            duel = solve_nash_pit_duel_rust(
+                grid,
+                data.ego_driver_number,
+                rival_dn,
+                duel_cands,
+                next_compound=data.next_compound,
+                n_rollouts=data.n_rollouts,
+                seed=data.seed,
+            )
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            cover_now = duel.stackelberg_ego_lap == d_lap + 1
+            call = (
+                f"COVER {duel.rival_driver_code} THIS LAP"
+                if cover_now
+                else f"OVERCUT TO LAP {duel.stackelberg_ego_lap}"
+            )
+            return LiveScenarioResponse(
+                trigger=data.trigger,
+                decision_lap=d_lap,
+                call_stamp=call,
+                rationale=(
+                    f"If {duel.rival_driver_code} pits now, pitting on Lap "
+                    f"{duel.stackelberg_ego_lap} for {data.next_compound} holds a "
+                    f"{duel.stackelberg_prob_ego_ahead * 100.0:.0f}% chance of finishing ahead."
+                ),
+                expected_points_delta=round(
+                    duel.stackelberg_ego_points - duel.nash_ego_expected_points, 2
+                ),
+                runtime_ms=round(dt_ms, 2),
+                nash_duel=duel,
+            )
+
+        mutated = grid
+        if data.trigger == "sc_now":
+            mutated = grid.model_copy(update={"is_neutralized_now": True})
+        elif data.trigger == "slow_stop":
+            mutated = grid.model_copy(update={"pit_lane_loss_s": grid.pit_lane_loss_s + 2.0})
+        elif data.trigger == "deg_spike":
+            mutated = grid.model_copy(
+                update={
+                    "cars": [
+                        c.model_copy(update={"beta_mean": c.beta_mean * 1.25}) for c in grid.cars
+                    ]
+                }
+            )
+
+        curve = sweep_pit_window_rust(
+            mutated,
+            data.ego_driver_number,
+            cands,
+            next_compound=data.next_compound,
+            n_rollouts=data.n_rollouts,
+            seed=data.seed,
+            include_sensitivity=False,
+        )
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        stay_opt = next(
+            (o for o in curve.options if o.candidate_pit_lap is None), curve.options[-1]
+        )
+        delta_pts = round(curve.best_expected_points - stay_opt.expected_points, 2)
+        if curve.best_pit_lap is None:
+            call_stamp = "STAY OUT"
+            rationale = (
+                f"Staying out scores {curve.best_expected_points:.2f} expected points from "
+                f"Lap {d_lap}."
+            )
+        elif curve.best_pit_lap <= d_lap + 1:
+            call_stamp = (
+                f"BOX UNDER SAFETY CAR · {data.next_compound}"
+                if data.trigger == "sc_now"
+                else f"BOX THIS LAP · {data.next_compound}"
+            )
+            rationale = (
+                f"Boxing on Lap {curve.best_pit_lap} gains {delta_pts:+.2f} expected points "
+                f"against staying out."
+            )
+        else:
+            call_stamp = f"STAY OUT · BOX LAP {curve.best_pit_lap}"
+            rationale = (
+                f"Waiting until Lap {curve.best_pit_lap} for {data.next_compound} scores "
+                f"{curve.best_expected_points:.2f} expected points."
+            )
+        return LiveScenarioResponse(
+            trigger=data.trigger,
+            decision_lap=d_lap,
+            call_stamp=call_stamp,
+            rationale=rationale,
+            expected_points_delta=delta_pts,
+            runtime_ms=round(dt_ms, 2),
+            regret_curve=curve,
+        )
+
+    @websocket("/ws/live/openf1")
+    async def ws_live_openf1(socket: WebSocket[object, object, State]) -> None:
+        """Stream real live OpenF1 race snapshots when an FIA session is active."""
+        await socket.accept()
+        status = await openf1_live.get_live_status(bypass_cache=True)
+        await socket.send_text(
+            json.dumps({"kind": "status", "status": status.model_dump(mode="json")})
+        )
+        if status.state != "live_active" or status.active_session is None:
+            await socket.close(code=1000)
+            return
+
+        sess = status.active_session
+        normalizer = IncrementalRaceNormalizer(
+            session_key=sess.session_key, year=sess.year, circuit=sess.circuit
+        )
+        engine = StrategyEngine(_get_priors())
+        engine.reset(sess.session_key, sess.year, sess.circuit, sess.scheduled_laps)
+        try:
+            while True:
+                drvs, stints, laps, pits, rc, weather = await openf1_live.fetch_session_batch(
+                    sess.session_key,
+                    min_lap=max(1, normalizer.max_lap - 1),
+                )
+                normalizer.ingest_drivers(drvs)
+                normalizer.ingest_stints(stints)
+                events = normalizer.ingest_batch(
+                    laps=laps, pits=pits, race_control=rc, weather=weather
+                )
+                for ev in events:
+                    engine.observe(ev)
+                if events:
+                    await socket.send_text(
+                        json.dumps(
+                            {
+                                "kind": "snapshot",
+                                "snapshot": engine.snapshot().model_dump(mode="json"),
+                            }
+                        )
+                    )
+                else:
+                    await socket.send_text(json.dumps({"kind": "heartbeat"}))
+                await asyncio.sleep(float(status.poll_interval_s))
+        except WebSocketDisconnect:
+            return
+
     @websocket("/ws/live/{session_key:int}")
     async def ws_live_stream(
         socket: WebSocket[object, object, State],
         session_key: FromPath[int],
         start_lap: FromQuery[int] = 1,
-        max_laps: FromQuery[int] = 15,
+        max_laps: FromQuery[int] = 100,
         delay_ms: FromQuery[int] = 250,
     ) -> None:
-        """Live/Replay pit-wall WebSocket emitting strictly causal lap snapshots."""
+        """Cached-session pit-wall WebSocket emitting strictly causal lap snapshots."""
         await _stream_session_snapshots(socket, session_key, start_lap, max_laps, delay_ms)
 
     def _serve_index_html() -> Response[str]:
@@ -329,14 +548,18 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Lit
         clean_rel = asset_path.lstrip("/")
         if not clean_rel or clean_rel == "index.html":
             return _serve_index_html()
+        if clean_rel.startswith(("api/", "ws/")):
+            raise HTTPException(status_code=404, detail="Endpoint not found")
         candidate = (resolved_web_dir / clean_rel).resolve()
-        if not candidate.is_relative_to(resolved_web_dir) or not candidate.is_file():
-            raise HTTPException(status_code=404, detail="Asset not found")
-        guessed = _MIME_OVERRIDES.get(
-            candidate.suffix.lower(),
-            mimetypes.guess_type(str(candidate))[0] or "application/octet-stream",
-        )
-        return File(path=candidate, content_disposition_type="inline", media_type=guessed)
+        if candidate.is_relative_to(resolved_web_dir) and candidate.is_file():
+            guessed = _MIME_OVERRIDES.get(
+                candidate.suffix.lower(),
+                mimetypes.guess_type(str(candidate))[0] or "application/octet-stream",
+            )
+            return File(path=candidate, content_disposition_type="inline", media_type=guessed)
+        if "." not in Path(clean_rel).name:
+            return _serve_index_html()
+        raise HTTPException(status_code=404, detail="Asset not found")
 
     return Litestar(
         route_handlers=[
@@ -347,7 +570,10 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Lit
             get_qualifying_intelligence,
             post_nash_duel,
             post_copilot_query,
+            get_live_status,
+            post_live_scenario,
             ws_replay_session,
+            ws_live_openf1,
             ws_live_stream,
             get_index_root,
             get_index_file,

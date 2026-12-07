@@ -2,6 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import { createFileRoute, Link } from "@tanstack/solid-router";
 import { createSignal, onSettled } from "solid-js";
 import { AppShellNav } from "../components/AppShellNav";
+import { QualifyingCallSheet } from "../components/QualifyingCallSheet";
 import { QualifyingPanel } from "../components/QualifyingPanel";
 import { TelemetryPanel } from "../components/TelemetryPanel";
 import { TrackWebGPUStage } from "../components/TrackWebGPUStage";
@@ -167,8 +168,8 @@ function QualifyingStudioPage() {
           </h1>
           <p {...stylex.attrs(s.heroMeta)}>
             {selectedQualiSlug() === "2025_silverstone"
-              ? "5.891 km · FIA GPS Track Geometry · 20Hz Lap Telemetry"
-              : "5.412 km · FIA GPS Track Geometry · 20Hz Lap Telemetry"}
+              ? "5.891 km · FIA GPS track geometry · 20Hz lap telemetry"
+              : "5.412 km · FIA GPS track geometry · 20Hz lap telemetry"}
           </p>
           <div {...stylex.attrs(s.pillBar)}>
             <button
@@ -177,7 +178,7 @@ function QualifyingStudioPage() {
               {...stylex.attrs(s.pill, stageMode() === "telemetry" && s.pillActive)}
               onClick={() => setStageMode("telemetry")}
             >
-              24 Mini-Sectors (20Hz)
+              24 mini-sectors
             </button>
             <button
               type="button"
@@ -185,7 +186,7 @@ function QualifyingStudioPage() {
               {...stylex.attrs(s.pill, stageMode() === "qualifying" && s.pillActive)}
               onClick={() => setStageMode("qualifying")}
             >
-              Q3 Clean-Air Traffic
+              Q3 traffic
             </button>
             <button
               type="button"
@@ -206,6 +207,14 @@ function QualifyingStudioPage() {
       </section>
 
       <main {...stylex.attrs(s.main)}>
+        <QualifyingCallSheet
+          bundle={qualiBundle()}
+          onJumpToCorner={(sNorm) => {
+            setStageMode("telemetry");
+            setCursorNorm(sNorm);
+          }}
+        />
+
         <TelemetryPanel
           bundle={qualiBundle()}
           qualiSlug={selectedQualiSlug()}
@@ -225,15 +234,15 @@ function QualifyingStudioPage() {
         <div {...stylex.attrs(s.footerCallout)}>
           <div>
             <strong style={{ "font-family": "var(--font-display)", "font-size": "17px" }}>
-              Why naive Q1-to-Q3 averages lie about track evolution
+              Why Q1-to-Q3 session averages overstate track evolution
             </strong>
             <p style={{ margin: "4px 0 0", color: "#9298a6", "font-size": "14px" }}>
-              Read how within-driver Huber fixed effects isolate true rubbering-in grip from
-              elimination survivorship bias.
+              See how within-driver Huber fixed effects separate track grip gains from Q1 and Q2
+              elimination bias.
             </p>
           </div>
           <Link to="/learn" {...stylex.attrs(s.linkBtn)}>
-            Open First-Principles Field Guide →
+            Read the first-principles guide
           </Link>
         </div>
       </main>

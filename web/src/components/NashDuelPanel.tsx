@@ -276,12 +276,12 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
     <section {...stylex.attrs(s.card)} aria-label="Multi-Agent Nash Pit Duel Solver">
       <div {...stylex.attrs(s.head)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>Multi-agent Nash and Stackelberg pit-duel solver</h2>
+          <h2 {...stylex.attrs(s.title)}>Two-car Nash and Stackelberg pit solver</h2>
           <p {...stylex.attrs(s.sub)}>
-            Pit stops are a two-player game, not a solo choice: boxing early can undercut a rival on
+            Pit calls depend on how the rival behind responds. Boxing early can undercut a rival on
             fresh tyres, or drop you into midfield traffic while they overcut. Each cell simulates
-            20 coupled cars using shared random scenarios to find the optimal sequential move
-            (Stackelberg), randomized equilibrium (Mixed Nash), and two-car teammate split.
+            20 coupled cars on shared random scenarios to compute the Stackelberg sequential move,
+            the mixed-strategy Nash equilibrium, and the two-car teammate split.
           </p>
         </div>
         <span {...stylex.attrs(s.badge)}>
@@ -295,7 +295,7 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
 
       <div {...stylex.attrs(s.ctrlRow)}>
         <label {...stylex.attrs(s.label)}>
-          Ego Car
+          Target car
           <select
             id="nash-ego-select"
             value={String(egoNum())}
@@ -313,7 +313,7 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
         </label>
 
         <label {...stylex.attrs(s.label)}>
-          Rival / Teammate
+          Rival or teammate
           <select
             id="nash-rival-select"
             value={String(rivalNum())}
@@ -351,9 +351,9 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
             {...stylex.attrs(s.select)}
             onChange={(e) => setNRollouts(Number(e.currentTarget.value))}
           >
-            <option value="80">80 CRN</option>
-            <option value="160">160 CRN</option>
-            <option value="320">320 CRN</option>
+            <option value="80">80 shared runs</option>
+            <option value="160">160 shared runs</option>
+            <option value="320">320 shared runs</option>
           </select>
         </label>
 
@@ -363,7 +363,7 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
           {...stylex.attrs(s.runBtn)}
           onClick={() => runDuel()}
         >
-          Re-Solve Nash Game
+          Solve pit game
         </button>
       </div>
 
@@ -376,25 +376,25 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
           <>
             <div {...stylex.attrs(s.kpiRow)}>
               <div {...stylex.attrs(s.kpiBox)}>
-                <div {...stylex.attrs(s.kpiLabel)}>Stackelberg Sequential Optimum</div>
+                <div {...stylex.attrs(s.kpiLabel)}>Stackelberg sequential optimum</div>
                 <div {...stylex.attrs(s.kpiVal)}>
-                  {d().ego_driver_code} Box L{d().stackelberg_ego_lap} → {d().rival_driver_code} L
+                  {d().ego_driver_code} Lap {d().stackelberg_ego_lap}, {d().rival_driver_code} Lap{" "}
                   {d().stackelberg_rival_response_lap}
                 </div>
                 <div {...stylex.attrs(s.kpiHint)}>
-                  E[Pts] {d().stackelberg_ego_points.toFixed(2)} · P({d().ego_driver_code} ahead){" "}
+                  Expected {d().stackelberg_ego_points.toFixed(2)} pts · {d().ego_driver_code} ahead{" "}
                   {(d().stackelberg_prob_ego_ahead * 100).toFixed(1)}%
                 </div>
               </div>
 
               <div {...stylex.attrs(s.kpiBox)}>
-                <div {...stylex.attrs(s.kpiLabel)}>Mixed-Strategy Nash Equilibrium</div>
+                <div {...stylex.attrs(s.kpiLabel)}>Mixed-strategy Nash equilibrium</div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   {d().ego_driver_code} {d().nash_ego_expected_points.toFixed(2)} vs{" "}
                   {d().rival_driver_code} {d().nash_rival_expected_points.toFixed(2)} pts
                 </div>
                 <div {...stylex.attrs(s.kpiHint)}>
-                  Ego mix:{" "}
+                  Target mix:{" "}
                   {d()
                     .candidate_laps.map(
                       (l, idx) => `L${l}:${Math.round((d().nash_ego_weights[idx] ?? 0) * 100)}%`,
@@ -405,7 +405,7 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
 
               <div {...stylex.attrs(s.kpiBox)}>
                 <div {...stylex.attrs(s.kpiLabel)}>
-                  {d().same_team ? "Teammate Constructor Split" : "Joint Combined Points Peak"}
+                  {d().same_team ? "Teammate split" : "Combined points peak"}
                 </div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   L{d().cooperative_ego_lap} / L{d().cooperative_rival_lap} ·{" "}
@@ -413,8 +413,8 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
                 </div>
                 <div {...stylex.attrs(s.kpiHint)}>
                   {d().same_team
-                    ? "Avoids double-stack & hedges SC / undercut risk"
-                    : "Upper bound on non-antagonistic combined finish"}
+                    ? "Avoids a double-stack stop and splits Safety Car risk"
+                    : "Highest combined points if both cars cooperate"}
                 </div>
               </div>
             </div>

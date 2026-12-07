@@ -81,7 +81,7 @@ def test_pitwall_server_qualifying_nash_and_copilot_endpoints() -> None:
         body = cop_duel.json()
         assert body["intent"] == "nash_duel"
         assert len(body["tool_receipts"]) == 1
-        assert body["tool_receipts"][0]["tool_name"] == "f1_core_sim.solve_nash_pit_duel_rust"
+        assert body["tool_receipts"][0]["tool_name"] == "solve_nash_pit_duel"
 
         cop_telem = client.post(
             "/api/copilot/query",

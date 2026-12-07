@@ -12,25 +12,25 @@ export const Route = createFileRoute("/benchmarks")({
 
 const MODEL_NOTES: Record<string, string> = {
   "ML-1 Pace + ACI":
-    "Residual gradient-boosted trees predict what the recursive Kalman filter misses, while delayed-feedback OnlineACI dynamically scales uncertainty bands for rain and regulation resets.",
+    "Residual gradient-boosted trees predict the error left by the recursive Kalman filter. Delayed-feedback OnlineACI adjusts the 80% uncertainty band during rain and regulation shifts.",
   "ML-2A Pit Trigger (PM2)":
-    "Calibrated out-of-fold classifier modeling rival pit likelihood from tyre age, undercut gaps, teammate stops, and rejoin traffic density.",
+    "Out-of-fold calibrated classifier that predicts rival pit probability from tyre age, undercut gaps, teammate stops, and rejoin traffic.",
   "ML-2B Next Compound (CM1)":
-    "Temperature-calibrated multiclass selector predicting rival compound choice under FIA dry two-compound regulations.",
+    "Temperature-calibrated classifier that predicts a rival's next dry compound under the FIA two-compound rule.",
   "ML-3A Overtake Prob (OM1)":
-    "Per-lap passing odds conditioned on closing rate, speed-trap delta, DRS train blocking, and circuit overtaking history.",
+    "Estimates per-lap overtake probability from closing rate, speed-trap delta, DRS traffic, and circuit passing history.",
   "ML-3B Traffic Delay (DM1 vs DB0)":
-    "Tree model overfit dirty-air blocking noise and degraded 2026 RMSE by +0.118s; the simpler linear dirty-air baseline (DB0) beat ML cleanly and stayed in production.",
+    "The tree model overfit dirty-air noise and raised 2026 RMSE by 0.118s. The linear dirty-air baseline DB0 stayed in production.",
   "ML-4 SC/VSC Hazard":
-    "Safety Cars are driven by rare, unpredictable incidents. Gradient-boosted trees worsened log-loss in both unseen seasons, so the regularized circuit hazard prior (SCB1) stayed promoted.",
+    "Rare crashes cause most Safety Cars without lap-time precursors. Gradient-boosted trees worsened log-loss in both unseen seasons, so the regularized circuit prior SCB1 stayed in production.",
   "Sim20 Undercut (UM2)":
-    "Coupled 20-car Monte Carlo race engine evaluated on 2026 undercut outcomes (71.6% accuracy, Brier 0.207).",
+    "Coupled 20-car Monte Carlo simulator scored on 2026 undercut outcomes, reaching 71.6% accuracy and a 0.207 Brier score.",
   "ML-5 Tyre Cliff Survival (CLIFF-GBDT vs DS0)":
-    "Discrete-time person-lap survival model detecting +0.65s thermal/wear cliffs 3 laps ahead. Beat logistic survival DS0 on both unseen 2025 and 2026 PR-AUC and LogLoss.",
+    "Discrete-time survival model that flags a 0.65s tyre-cliff drop 3 laps ahead. It beat the logistic baseline DS0 on PR-AUC and log-loss in both 2025 and 2026.",
   "ML-6 Quantile Pace (CQR vs ML-1 OnlineACI)":
-    "Quantile gradient boosting paired with online conformal margins sharpened 80% Winkler interval width across both 2025 and the 2026 regulation shift.",
+    "Quantile gradient boosting with online conformal margins cut the 80% Winkler interval score in both 2025 and 2026.",
   "ML-7 Neural Sequence Residual (MLP vs ML-1)":
-    "A 64-32 ReLU neural network trailed regularized boosted trees on tabular causal telemetry in both unseen seasons and remains honestly rejected.",
+    "A 64-32 ReLU neural network had higher MAE than regularized boosted trees in both 2025 and 2026 and did not ship.",
 };
 
 const s = stylex.create({
@@ -215,12 +215,11 @@ function BenchmarksPage() {
 
       <main {...stylex.attrs(s.main)}>
         <header {...stylex.attrs(s.hero)}>
-          <h1 {...stylex.attrs(s.title)}>86 Grand Prix. Zero look-ahead. Honest holdout gates.</h1>
+          <h1 {...stylex.attrs(s.title)}>Holdout benchmarks across 86 Grand Prix</h1>
           <p {...stylex.attrs(s.lead)}>
-            Every model on APEX is trained strictly on 2023–2024 seasons and judged on two future
-            holdout seasons it never saw: 24 races from 2025 and 22 races across the 2026 regulation
-            shift. Where a simpler statistical baseline wins out of sample, the machine learning
-            model stays rejected.
+            APEX trains every model on 40 races from 2023 and 2024, then scores it on two unseen
+            seasons: 24 races in 2025 and 22 races after the 2026 regulation change. When a
+            statistical baseline beats an ML model out of sample, the baseline ships instead.
           </p>
         </header>
 
@@ -229,21 +228,21 @@ function BenchmarksPage() {
             <section {...stylex.attrs(s.statStrip)} aria-label="Dataset summary">
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>{m().n_races_train}</div>
-                <div {...stylex.attrs(s.statLbl)}>Training races (2023–2024)</div>
+                <div {...stylex.attrs(s.statLbl)}>Training races, 2023 and 2024</div>
               </div>
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>{m().n_races_2025}</div>
-                <div {...stylex.attrs(s.statLbl)}>Unseen holdout races (2025)</div>
+                <div {...stylex.attrs(s.statLbl)}>2025 holdout races</div>
               </div>
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>{m().n_races_2026}</div>
-                <div {...stylex.attrs(s.statLbl)}>Regulation-shift races (2026)</div>
+                <div {...stylex.attrs(s.statLbl)}>2026 regulation-shift races</div>
               </div>
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>
                   {promoted().length} / {rejected().length}
                 </div>
-                <div {...stylex.attrs(s.statLbl)}>Promoted vs honestly rejected</div>
+                <div {...stylex.attrs(s.statLbl)}>Promoted vs rejected</div>
               </div>
             </section>
           )}
@@ -279,9 +278,7 @@ function BenchmarksPage() {
         </section>
 
         <section>
-          <h2 {...stylex.attrs(s.sectionTitle)}>
-            Honestly rejected out of sample (classical DS baselines kept)
-          </h2>
+          <h2 {...stylex.attrs(s.sectionTitle)}>Rejected models where statistical baselines won</h2>
           <div {...stylex.attrs(s.rowList)}>
             <For each={rejected()}>
               {(row) => (
@@ -308,7 +305,7 @@ function BenchmarksPage() {
         </section>
 
         <Link to="/learn" {...stylex.attrs(s.linkBtn)}>
-          Understand every model from first principles →
+          Read the first-principles guide
         </Link>
       </main>
     </div>

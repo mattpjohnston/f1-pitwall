@@ -368,8 +368,8 @@ export function solveInteractiveNash2x2(opts: {
 
   const explanation =
     eqType === "PURE_NASH"
-      ? `Pure Nash equilibrium at P1 ${nashP1 === 1 ? "Box Early" : "Stay Out"} and P2 ${nashP2 === 1 ? "Box Early" : "Stay Out"}. Net undercut power is ${undercutNet >= 0 ? "+" : ""}${undercutNet.toFixed(2)}s/lap.`
-      : `No pure equilibrium exists because P1 wants to match P2 while P2 wants the opposite strategy. Mixed Nash assigns P1 ${(nashP1 * 100).toFixed(0)}% Box Early and P2 ${(nashP2 * 100).toFixed(0)}% Box Early.`;
+      ? `Pure Nash equilibrium at P1 ${nashP1 === 1 ? "box early" : "stay out"} and P2 ${nashP2 === 1 ? "box early" : "stay out"}. Net undercut gain is ${undercutNet >= 0 ? "+" : ""}${undercutNet.toFixed(2)}s/lap.`
+      : `No pure equilibrium exists because P1 prefers to match P2 while P2 prefers the opposite move. Mixed Nash assigns P1 ${(nashP1 * 100).toFixed(0)}% box early and P2 ${(nashP2 * 100).toFixed(0)}% box early.`;
 
   return {
     p1Payoffs: p1,

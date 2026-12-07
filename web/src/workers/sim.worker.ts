@@ -16,6 +16,7 @@ import wasmUrl from "../wasm/f1_core_sim_bg.wasm?url";
 export interface WasmSweepRequest {
   kind?: "sweep";
   requestId: number;
+  scenarioKey?: string;
   grid: SimInitialGrid;
   driverNumber: number;
   candidatePitLaps: number[];
@@ -33,6 +34,7 @@ export interface WasmSweepRequest {
 export interface WasmNashDuelRequest {
   kind: "nash_duel";
   requestId: number;
+  scenarioKey?: string;
   grid: SimInitialGrid;
   egoDriverNumber: number;
   rivalDriverNumber: number;
@@ -91,8 +93,9 @@ async function ensureReady(): Promise<void> {
   await initPromise;
 }
 
-function getSerializedGrid(grid: SimInitialGrid): string {
-  const gridKey = `${grid.session_key}:${grid.decision_lap}:${grid.cars.length}:${grid.track_temp}`;
+function getSerializedGrid(grid: SimInitialGrid, scenarioKey?: string): string {
+  const firstBeta = grid.cars[0]?.beta_mean ?? 0;
+  const gridKey = `${grid.session_key}:${grid.decision_lap}:${grid.cars.length}:${grid.track_temp}:${grid.is_neutralized_now ? 1 : 0}:${grid.pit_lane_loss_s.toFixed(2)}:${firstBeta.toFixed(4)}:${scenarioKey ?? "base"}`;
   if (gridKey !== cachedGridKey) {
     cachedGridKey = gridKey;
     cachedGridJson = JSON.stringify(grid);
@@ -105,7 +108,7 @@ self.onmessage = async (ev: MessageEvent<WasmWorkerRequest>) => {
   const kind = req.kind ?? "sweep";
   try {
     await ensureReady();
-    const gridJson = getSerializedGrid(req.grid);
+    const gridJson = getSerializedGrid(req.grid, req.scenarioKey);
     const pertJson = JSON.stringify(req.perturbation);
     const t0 = performance.now();
 

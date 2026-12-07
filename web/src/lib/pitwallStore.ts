@@ -2,10 +2,13 @@ import { createSignal } from "solid-js";
 import type {
   BenchmarkManifestBundle,
   CaseStudyAuditBundle,
+  LiveStatusResponse,
+  PitWallMode,
   QualifyingIntelligenceBundle,
 } from "../types";
 import {
   fetchCaseStudyBundle,
+  fetchLiveStatus,
   fetchManifestBundle,
   fetchQualifyingBundle,
   probeLiveReplayServer,
@@ -13,10 +16,12 @@ import {
 
 const [selectedCaseSlug, setSelectedCaseSlug] = createSignal("2025_sakhir");
 const [selectedQualiSlug, setSelectedQualiSlug] = createSignal("2025_sakhir");
+const [pitWallMode, setPitWallMode] = createSignal<PitWallMode>("replay");
 const [manifest, setManifest] = createSignal<BenchmarkManifestBundle | null>(null);
 const [caseBundle, setCaseBundle] = createSignal<CaseStudyAuditBundle | null>(null);
 const [qualiBundle, setQualiBundle] = createSignal<QualifyingIntelligenceBundle | null>(null);
 const [liveRaceCount, setLiveRaceCount] = createSignal<number | null>(null);
+const [liveStatus, setLiveStatus] = createSignal<LiveStatusResponse | null>(null);
 const [storeError, setStoreError] = createSignal<string | null>(null);
 
 let bootPromise: Promise<void> | null = null;
@@ -27,9 +32,14 @@ export async function ensurePitWallData(): Promise<void> {
   if (!bootPromise) {
     bootPromise = (async () => {
       try {
-        const [m, liveN] = await Promise.all([fetchManifestBundle(), probeLiveReplayServer()]);
+        const [m, liveN, status] = await Promise.all([
+          fetchManifestBundle(),
+          probeLiveReplayServer(),
+          fetchLiveStatus(),
+        ]);
         setManifest(m);
         setLiveRaceCount(liveN);
+        setLiveStatus(status);
         await Promise.all([
           loadCaseSlug(selectedCaseSlug(), m),
           loadQualiSlug(selectedQualiSlug()),
@@ -88,9 +98,12 @@ export async function loadQualiSlug(slug: string): Promise<void> {
 export {
   caseBundle,
   liveRaceCount,
+  liveStatus,
   manifest,
+  pitWallMode,
   qualiBundle,
   selectedCaseSlug,
   selectedQualiSlug,
+  setPitWallMode,
   storeError,
 };

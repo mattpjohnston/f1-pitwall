@@ -170,10 +170,9 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
         <div>
           <h2 {...stylex.attrs(s.title)}>20Hz car telemetry and corner braking diagnostics</h2>
           <p {...stylex.attrs(s.sub)}>
-            Aligns the top two qualifying laps by distance around the circuit so you can see exactly
-            where lap time is won or lost: later braking points (m), higher minimum apex speed
-            (kph), earlier throttle pickup, and straight-line DRS delta. Hover the chart to sweep
-            the gold beacon along the 3D circuit above.
+            This trace aligns the top two qualifying laps by distance around the circuit. It
+            compares braking distance, minimum apex speed, throttle pickup, and straight-line DRS
+            speed. Hover the chart to move the position marker along the 3D circuit above.
           </p>
         </div>
         <div {...stylex.attrs(s.pillRow)}>
@@ -194,7 +193,7 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
         </div>
       </div>
 
-      <Show when={tc()} fallback={<div {...stylex.attrs(s.card)}>Loading 20Hz car_data...</div>}>
+      <Show when={tc()} fallback={<div {...stylex.attrs(s.card)}>Loading 20Hz telemetry...</div>}>
         {(cmp) => {
           const maxDt = () => Math.max(0.25, ...cmp().samples.map((pt) => Math.abs(pt.delta_t_s)));
           const cursorX = () => (props.cursorNorm !== null ? 44 + props.cursorNorm * 820 : null);
@@ -203,7 +202,7 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
             <>
               <div {...stylex.attrs(s.kpiStrip)}>
                 <div {...stylex.attrs(s.kpi)}>
-                  <div {...stylex.attrs(s.kpiLbl)}>Pole Shootout Delta</div>
+                  <div {...stylex.attrs(s.kpiLbl)}>Pole gap</div>
                   <div {...stylex.attrs(s.kpiVal)}>
                     {cmp().driver_a_code} {cmp().driver_a_lap_s.toFixed(3)}s vs{" "}
                     {cmp().driver_b_code} {cmp().driver_b_lap_s.toFixed(3)}s (
@@ -211,23 +210,23 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                   </div>
                 </div>
                 <div {...stylex.attrs(s.kpi)}>
-                  <div {...stylex.attrs(s.kpiLbl)}>Top Speed (kph)</div>
+                  <div {...stylex.attrs(s.kpiLbl)}>Top speed, kph</div>
                   <div {...stylex.attrs(s.kpiVal)}>
                     {cmp().driver_a_code} {cmp().top_speed_a_kph.toFixed(0)} · {cmp().driver_b_code}{" "}
                     {cmp().top_speed_b_kph.toFixed(0)}
                   </div>
                 </div>
                 <div {...stylex.attrs(s.kpi)}>
-                  <div {...stylex.attrs(s.kpiLbl)}>Full Throttle %</div>
+                  <div {...stylex.attrs(s.kpiLbl)}>Full throttle share</div>
                   <div {...stylex.attrs(s.kpiVal)}>
                     {cmp().driver_a_code} {cmp().full_throttle_pct_a.toFixed(1)}% ·{" "}
                     {cmp().driver_b_code} {cmp().full_throttle_pct_b.toFixed(1)}%
                   </div>
                 </div>
                 <div {...stylex.attrs(s.kpi)}>
-                  <div {...stylex.attrs(s.kpiLbl)}>GPS Track Length</div>
+                  <div {...stylex.attrs(s.kpiLbl)}>Circuit length</div>
                   <div {...stylex.attrs(s.kpiVal)}>
-                    {cmp().track_length_m.toFixed(0)} m · {cmp().corners.length} Braking Zones
+                    {cmp().track_length_m.toFixed(0)} m · {cmp().corners.length} braking zones
                   </div>
                 </div>
               </div>
@@ -235,7 +234,7 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
               <section {...stylex.attrs(s.card)}>
                 <div {...stylex.attrs(s.head)}>
                   <h3 {...stylex.attrs(s.title)}>
-                    Synchronized Speed (kph), Throttle/Brake (%) &amp; Δt(s) Trace
+                    Speed, throttle, brake, and cumulative time delta
                   </h3>
                   <span
                     style={{
@@ -387,7 +386,7 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
 
                 <div>
                   <div style={{ "font-size": "11px", color: "#9aa5b6", "margin-bottom": "6px" }}>
-                    24 FIA Mini-Sectors (click to jump 3D marker):
+                    24 FIA mini-sectors. Click a sector to move the 3D marker.
                   </div>
                   <div {...stylex.attrs(s.miniStrip)}>
                     <For each={cmp().mini_sectors}>
@@ -415,7 +414,7 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
               </section>
 
               <section {...stylex.attrs(s.card)}>
-                <h3 {...stylex.attrs(s.title)}>Corner-by-Corner Braking &amp; Apex Diagnostics</h3>
+                <h3 {...stylex.attrs(s.title)}>Corner braking and apex comparison</h3>
                 <div
                   {...stylex.attrs(s.tableWrap)}
                   tabindex="0"

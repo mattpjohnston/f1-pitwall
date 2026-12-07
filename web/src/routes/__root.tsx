@@ -12,9 +12,9 @@ export const Route = createRootRoute({
       {
         name: "description",
         content:
-          "APEX Pit Wall: live 20-car Formula 1 race strategy, Saturday qualifying traffic intelligence, 20Hz GPS telemetry, 86-race scientific benchmarks, and interactive first-principles ML essays.",
+          "APEX is a Formula 1 strategy and telemetry workbench covering 20-car race simulation, qualifying traffic timing, 20Hz GPS traces, 86-race holdout benchmarks, and first-principles modeling notes.",
       },
-      { title: "APEX | Formula 1 Pit Wall, Telemetry & First-Principles ML" },
+      { title: "APEX | Formula 1 Pit Wall, Telemetry, and Strategy Models" },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
@@ -51,7 +51,7 @@ function RootDocument(props: { children: JSX.Element }) {
         <HeadContent />
       </head>
       <body>
-        <Loading fallback={<div>Initializing APEX Pit Wall...</div>}>{props.children}</Loading>
+        <Loading fallback={<div>Loading APEX Pit Wall...</div>}>{props.children}</Loading>
         <Scripts />
       </body>
     </html>

@@ -55,24 +55,24 @@ const CHAPTERS: readonly ChapterEssay[] = [
   {
     id: "signal-causality",
     num: "01",
-    shortTitle: "Why lap times lie",
-    title: "Why raw lap times lie: causality, confounding, and signal decomposition",
+    shortTitle: "Decomposing lap times",
+    title: "Separating fuel burn, outliers, and tyre wear",
     subtitle:
-      "Before a single machine learning model runs on a pit wall, you must untangle four physical forces hidden inside one stopwatch number.",
+      "Every raw lap time mixes four physical effects that you must separate before fitting a pace model.",
     puzzle:
-      "Watch the timing screen during Stint 1 of the Bahrain Grand Prix. On Lap 3, Oscar Piastri runs a 1:37.9. Ten laps later, on badly worn tyres, he runs a 1:37.4. If you handed those raw lap times to a linear regression, the computer would conclude that tyres get faster as they wear out.",
+      "During Stint 1 in Bahrain, Oscar Piastri runs a 1:37.9 on Lap 3. Ten laps later, on older tyres, he runs a 1:37.4. Fit a linear regression to those raw times and the slope says tyres get faster as they wear.",
     steps: [
       {
-        heading: "1. Confounding hides the physics",
-        body: "An F1 car starts a race carrying roughly 100 kg of fuel and burns close to 1.7 kg every lap. By Newton's second law (F = m a), a lighter car accelerates faster out of every corner and brakes later into every hairpin. Across most circuits, fuel burn cuts lap time by roughly 0.06 seconds per lap. Tyre rubber degradation pushes lap time upward in the opposite direction. When you observe only the sum, fuel burn masks tyre wear.",
+        heading: "1. Fuel burn cancels tyre wear in raw times",
+        body: "An F1 car starts with about 100 kg of fuel and burns 1.7 kg per lap. Less mass improves acceleration and braking under F = ma, cutting lap time by about 0.06 seconds per lap. Tyre degradation slows the car in the opposite direction. Because the stopwatch records only their sum, fuel burn offsets wear in the raw trend.",
       },
       {
-        heading: "2. Outliers destroy squared-error loss",
-        body: "Ordinary Least Squares minimizes the sum of squared residuals. One single Safety Car lap (+30 seconds) or pit-in lap (+21 seconds) creates a squared error of 900, pulling a linear trend completely off the clean racing pace. Masking neutralized and pit laps first, then applying a Median Absolute Deviation (MAD) filter, keeps occasional driver lockups from bending the degradation slope.",
+        heading: "2. Outliers skew squared-error fits",
+        body: "Ordinary least squares minimizes squared residuals. One Safety Car lap that is 30 seconds slow adds 900 to the squared error, pulling the fitted line away from green-flag pace. Removing neutralized and pit laps first, then filtering remaining spikes with Median Absolute Deviation, keeps lockups from distorting the wear slope.",
       },
       {
-        heading: "3. Strict causality forbids knowing the future",
-        body: "Public motorsport stint tables store a lap_end column telling you the exact lap a driver eventually pitted. Using stint length or end-of-stint averages while training a live model is silent data leakage: on Lap 11 during a real race, nobody knows whether a driver will pit on Lap 14 or Lap 26. Every feature on APEX is computed strictly forward using only timestamps with finish_ts at or before the current lap.",
+        heading: "3. Causal features use only completed laps",
+        body: "Public stint tables include a lap_end column showing when a driver later pitted. Training a live model on stint length or stint averages leaks future information. On Lap 11, no team knows whether a car will pit on Lap 14 or Lap 26. APEX computes every feature forward using only laps with finish_ts at or before the current lap.",
       },
     ],
     equationTitle: "Additive physical pace model",
@@ -82,85 +82,85 @@ const CHAPTERS: readonly ChapterEssay[] = [
       { sym: "alpha_car", meaning: "Fresh-tyre baseline pace of car and driver on that compound." },
       {
         sym: "beta_wear",
-        meaning: "True tyre degradation slope in seconds lost per lap of rubber age.",
+        meaning: "Tyre degradation slope in seconds lost per lap of rubber age.",
       },
       {
         sym: "-0.06 * lap(t)",
-        meaning: "Known fuel mass burn benefit from F = ma (about 0.06 s/lap).",
+        meaning: "Fuel mass burn gain from F = ma, about 0.06 s/lap.",
       },
       {
         sym: "wake(gap)",
-        meaning: "Aerodynamic downforce loss when following within ~1.6s of a rival.",
+        meaning: "Downforce loss when following within 1.6s of a rival.",
       },
     ],
     verdict:
-      "Physics beats black-box ML when a law is known exactly. Subtracting fuel burn explicitly before fitting any model prevents sign flips and cuts parameter variance on brand-new circuits.",
+      "Subtract known physics before fitting a statistical model. Removing the 0.06 s/lap fuel term prevents negative wear slopes and reduces estimation variance on new circuits.",
   },
   {
     id: "kalman-state",
     num: "02",
     shortTitle: "Kalman filtering",
-    title: "Estimating tyre wear on Lap 4: online Bayesian Kalman filtering from scratch",
+    title: "Estimating tyre wear on Lap 4 with a two-state Kalman filter",
     subtitle:
-      "Why ordinary regression explodes early in a stint, and how recursive Gaussian updating tracks live pace and degradation in milliseconds.",
+      "Why three-lap regressions swing wildly early in a stint, and how a recursive Kalman filter stabilizes pace and wear estimates.",
     puzzle:
-      "A driver pits for fresh Hard tyres on Lap 15. By Lap 18, your race engineer asks: how fast are those Hards degrading? You have only three clean laps. If the driver hits a single gust of headwind on Lap 18 and loses 0.4 seconds, a 3-point regression line will scream that the tyre is losing +0.20 seconds per lap and panic-call an early second stop.",
+      "A driver pits for Hard tyres on Lap 15. By Lap 18, you have three clean laps. If a headwind gust costs 0.4 seconds on Lap 18, a three-point regression estimates 0.20 seconds per lap of wear and triggers an early second stop.",
     steps: [
       {
-        heading: "1. Start from Bayes' rule instead of zero knowledge",
-        body: "Before Lap 15 even begins, you already know from practice and earlier stints that Hard tyres at Bahrain typically degrade around +0.045 s/lap (plus or minus 0.02 s/lap), and you know the teammate's degradation rate on the same chassis. A Bayesian prior anchors your estimate on Lap 16 so a single noisy lap cannot hijack the slope.",
+        heading: "1. Start from a compound prior",
+        body: "Before Lap 15 starts, practice runs and earlier stints show that Hard tyres in Bahrain degrade at about 0.045 s/lap, with 0.02 s/lap standard deviation. Setting a Bayesian prior from compound and teammate history keeps one noisy lap on Lap 16 from swinging the slope.",
       },
       {
-        heading: "2. The Kalman gain balances trust between prior and new lap",
-        body: "Each time a clean lap finishes, the filter computes the innovation (observed lap minus predicted lap). It multiplies that surprise by the Kalman Gain K: if observation noise R is large (windy or traffic-heavy lap), K is small and the filter stays calm. If prior uncertainty P is large (early in a new stint), K is larger and the filter learns quickly.",
+        heading: "2. Kalman gain weights prior against new laps",
+        body: "After each clean lap, the filter computes the innovation, which is observed lap time minus predicted lap time. It scales that error by the Kalman gain K. When observation noise R is high in wind or traffic, K stays small and limits the update. When prior uncertainty P is high early in a stint, K is larger and the estimate shifts faster.",
       },
       {
-        heading: "3. Exponential forgetting handles non-stationary grip shifts",
-        body: "Track rubber builds up, clouds cool the asphalt by 8°C, and brand-new 2026 circuits like Madring have zero historical data. Dividing prior covariance P by a forgetting factor lambda = 0.95 each lap gently down-weights old laps so the M1-v2 filter stays agile without throwing away stability.",
+        heading: "3. Exponential forgetting tracks changing grip",
+        body: "Track rubber builds up, clouds can cool asphalt by 8°C, and new 2026 circuits such as Madring have no prior race history. Dividing prior covariance P by lambda = 0.95 on each lap down-weights older laps so the M1-v2 filter adapts to grip shifts without resetting.",
       },
     ],
-    equationTitle: "Two-state recursive Kalman update (M1-v2)",
+    equationTitle: "Two-state recursive Kalman update",
     equationLines:
       "State:    x_t       = [ pace_level_t,  deg_slope_t ]^T\nPredict:  P_(t|t-1) = (F P_(t-1) F^T) / lambda + Q\nGain:     K_t       = P_(t|t-1) H^T / (H P_(t|t-1) H^T + R)\nUpdate:   x_t       = x_(t|t-1) + K_t * (y_t - H x_(t|t-1))",
     symbolLegend: [
       {
         sym: "x_t",
-        meaning: "Hidden 2D state: current car baseline pace and degradation slope (s/lap).",
+        meaning: "Hidden 2D state holding car baseline pace and degradation slope in s/lap.",
       },
       {
         sym: "R",
-        meaning: "Lap-to-lap observation noise variance (higher during traffic or wind).",
+        meaning: "Lap-to-lap observation noise variance, higher during traffic or wind.",
       },
-      { sym: "Q", meaning: "Process drift allowing true pace to wander smoothly over a stint." },
+      { sym: "Q", meaning: "Process drift allowing pace to wander over a stint." },
       {
         sym: "lambda",
-        meaning: "Forgetting factor (0.95) letting the filter adapt on cold 2026 tracks.",
+        meaning: "Forgetting factor at 0.95 so the filter adapts on new 2026 tracks.",
       },
     ],
     verdict:
-      "M1-v2 gives every car on the grid a live posterior mean AND covariance matrix on Lap 3. That covariance feeds directly into our 20-car Monte Carlo simulator.",
+      "M1-v2 produces a live posterior mean and covariance matrix for all 20 cars by Lap 3. The 20-car Monte Carlo simulator samples lap-time uncertainty from that covariance.",
   },
   {
     id: "conformal-pace",
     num: "03",
-    shortTitle: "Residual ML & ACI",
+    shortTitle: "Residual ML and ACI",
     title: "Residual gradient boosting, OnlineACI, and why a neural net lost on 86 races",
     subtitle:
-      "How combining a physics state-space filter with residual trees and adaptive conformal prediction beats end-to-end deep learning on tabular motorsport data.",
+      "Combining a state-space filter with residual trees and adaptive conformal prediction beats end-to-end neural networks on tabular telemetry.",
     puzzle:
-      "The M1-v2 Kalman filter assumes pace changes linearly with tyre age. Real racing is messier: sector 3 overheats first, dirty air compounds when following within 0.8 seconds, and rain changes grip in 90 seconds. Yet when you train a neural network directly on lap times, it actually performs WORSE on unseen 2025 and 2026 races.",
+      "The M1-v2 Kalman filter assumes pace degrades linearly with tyre age. In practice, sector 3 can overheat early, dirty air grows inside 0.8 seconds, and rain changes grip within a minute. Even so, a neural network trained on lap times scored worse than boosted trees on unseen 2025 and 2026 races.",
     steps: [
       {
-        heading: "1. Predict the residual, never the raw lap time",
-        body: "Instead of forcing a machine learning model to re-learn Bahrain's 90-second track length and fuel physics, ML-1 predicts only the residual error left behind by M1-v2: r(t+h) = y_actual(t+h) - y_Kalman(t+h). Using 24 strictly causal features (sector drifts, speed-trap delta, field clean residual, DRS gap), shallow regularized gradient-boosted trees capture sharp thresholds that linear filters miss.",
+        heading: "1. Predict the Kalman residual",
+        body: "Rather than making ML re-learn circuit length and fuel burn, ML-1 predicts only the error left by M1-v2, defined as r(t+h) = y_actual(t+h) - y_Kalman(t+h). From 24 causal features including sector drifts, speed-trap delta, field residual, and DRS gap, shallow regularized gradient-boosted trees model thresholds that linear filters miss.",
       },
       {
-        heading: "2. Why boosted trees beat our 64-32 neural MLP out of sample",
-        body: "Across 40 training races (~40,000 clean laps), tabular motorsport signals contain hard step changes (DRS opens below 1.000s; wet tyres cross over above a moisture threshold). Axis-aligned decision trees isolate those discontinuities naturally without over-smoothing. On unseen 2025 and 2026 holdouts, ML-1 GBDT beat our 64-32 ReLU MLP cleanly (2025 MAE 0.379s vs 0.395s; 2026 MAE 0.606s vs 0.644s), so the MLP stays rejected.",
+        heading: "2. Why boosted trees beat the 64-32 MLP out of sample",
+        body: "Across 40 training races and roughly 40,000 clean laps, telemetry features have step changes such as DRS opening below 1.000s. Decision trees split on those thresholds without smoothing over them. On unseen holdouts, ML-1 GBDT beat the 64-32 ReLU MLP with 0.379s versus 0.395s MAE in 2025 and 0.606s versus 0.644s in 2026, so the MLP did not ship.",
       },
       {
-        heading: "3. Conformal uncertainty guarantees real-world coverage (OnlineACI & CQR)",
-        body: "Standard Gaussian intervals break whenever the weather shifts or 2026 regulations reset car behavior. Online Adaptive Conformal Inference (OnlineACI) runs a simple closed-loop controller on every resolved lap: if an actual lap falls outside the 80% interval, widen the multiplier q; if it lands inside, tighten q slightly. Conformalized Quantile Regression (ML-6 CQR) goes one step further by fitting asymmetric 10th and 90th quantile trees directly, slashing 80% Winkler interval score from 2.191s to 2.021s on unseen 2025 and 4.050s to 3.835s on unseen 2026.",
+        heading: "3. Adaptive conformal bands with OnlineACI and CQR",
+        body: "Fixed Gaussian intervals lose coverage during rain or regulation changes. Online Adaptive Conformal Inference, or OnlineACI, adjusts an interval multiplier q after each completed lap. When a lap falls outside the 80% band, q widens; when it lands inside, q tightens. Conformalized Quantile Regression, ML-6 CQR, fits asymmetric 10th and 90th quantile trees, cutting the 80% Winkler score from 2.191s to 2.021s in 2025 and from 4.050s to 3.835s in 2026.",
       },
     ],
     equationTitle: "Hybrid residual forecast and OnlineACI feedback law",
@@ -168,7 +168,7 @@ const CHAPTERS: readonly ChapterEssay[] = [
       "Forecast:   y_hat(t+h) = y_Kalman(t+h) + f_GBDT(x_t)\nOnlineACI:  q_(t+1)    = clip( q_t + (gamma / h) * (miss_t - alpha), 0.55, 3.5 )\nCQR (ML-6): C_t        = [ y_Kalman + q_0.10(x_t) - m_t,  y_Kalman + q_0.90(x_t) + m_t ]",
     symbolLegend: [
       { sym: "f_GBDT(x_t)", meaning: "Shallow boosted-tree correction to the Kalman baseline." },
-      { sym: "alpha", meaning: "Target miscoverage rate (0.20 targets 80% empirical coverage)." },
+      { sym: "alpha", meaning: "Target miscoverage rate, where 0.20 targets 80% coverage." },
       {
         sym: "miss_t",
         meaning: "1 if the resolved lap fell outside the forecast band, 0 if inside.",
@@ -179,30 +179,29 @@ const CHAPTERS: readonly ChapterEssay[] = [
       },
     ],
     verdict:
-      "Play with alpha and adaptation speed gamma in the lab on the right using real ex-ante h=5 race forecasts. Notice how gamma = 0 freezes the band and loses coverage during pace shifts, while positive gamma tracks the 80% target automatically.",
+      "Adjust alpha and adaptation speed gamma in the lab on the right using 5-lap-ahead race forecasts. Setting gamma = 0 holds the multiplier fixed and loses coverage during pace shifts, while positive gamma pulls coverage back toward 80%.",
   },
   {
     id: "survival-cliff",
     num: "04",
-    shortTitle: "Survival & hazards",
-    title:
-      "Right-censoring and survival analysis: why ML works on tyre cliffs yet fails on Safety Cars",
+    shortTitle: "Survival and hazards",
+    title: "Right-censoring and why ML works on tyre cliffs but fails on Safety Cars",
     subtitle:
-      "The exact same statistical framework explains why gradient boosting won on thermal tyre cliffs (ML-5) and lost on Safety Cars (ML-4).",
+      "The same discrete-time survival framework explains why ML-5 gradient boosting beat the baseline on tyre cliffs while ML-4 lost on Safety Cars.",
     puzzle:
-      "Suppose you want to predict when Soft tyres hit a thermal cliff (+0.65s pace drop). Most drivers pit BEFORE their tyres ever collapse. If you only train on drivers who actually hit the cliff, your model suffers severe selection bias because the healthiest long stints were censored by pit stops.",
+      "Suppose you want to predict when Soft tyres hit a 0.65s thermal cliff. Most drivers pit before a cliff occurs. Training only on stints that reached a cliff introduces selection bias because pit stops censor the longest clean stints.",
     steps: [
       {
         heading: "1. Right-censoring and the person-lap risk set",
-        body: "Survival analysis solves censoring by asking a cleaner lap-by-lap question: given that this car has NOT hit the cliff yet up to Lap t, what is the conditional probability h(t | x) that it hits the cliff within the next 3 laps? Every clean lap prior to a pit stop stays in the risk set as a valid survival observation (y = 0), while a car that already dropped off is removed so you never double-count an old cliff.",
+        body: "Survival analysis handles censoring lap by lap. Given that a car has not hit the cliff through Lap t, what is the conditional probability h(t | x) that it hits the cliff in the next 3 laps? Every clean lap before a pit stop counts as a survival observation with y = 0. Once a tyre drops off, later laps leave the risk set so the model never double-counts the same cliff.",
       },
       {
-        heading: "2. From per-lap hazard h(t) to cumulative survival S(t)",
-        body: "Surviving to Lap 20 without a tyre cliff means surviving Lap 1, AND surviving Lap 2, AND surviving every lap up to 20. Multiplying (1 - h(u)) across laps produces the monotonically decreasing survival curve S(t). The lap where S(t) crosses 50% is the median cliff life of that compound.",
+        heading: "2. Computing cumulative survival S(t) from hazard h(t)",
+        body: "Reaching Lap 20 without a tyre cliff requires surviving every preceding lap from 1 to 20. Multiplying 1 - h(u) across laps gives the non-increasing survival curve S(t). The lap where S(t) crosses 50% is the median cliff life.",
       },
       {
-        heading: "3. Signal-to-noise decides whether ML beats classical statistics",
-        body: "A tyre cliff has physical precursors: sector 2 and sector 3 drift upward, rear traction fades, and M1 residuals turn positive before total collapse. On 86 Grand Prix, CLIFF-GBDT beat classical logistic survival DS0 on both unseen 2025 (PR-AUC 0.537 vs 0.491) and unseen 2026 (0.562 vs 0.522). Safety Cars are the opposite: a barrier crash on Lap 31 leaves almost no lap-time precursor on Lap 30. Gradient-boosted trees overfit training quirks and degraded LogLoss in both future seasons, so our classical regularized circuit prior (SCB1) stayed in production.",
+        heading: "3. Signal-to-noise determines when ML beats baselines",
+        body: "Tyre cliffs show precursors before pace collapses, including rising sector 2 and sector 3 times and positive M1 residuals. Across 86 Grand Prix, CLIFF-GBDT beat the logistic baseline DS0 with PR-AUC 0.537 versus 0.491 in 2025 and 0.562 versus 0.522 in 2026. Safety Cars behave differently because a barrier crash on Lap 31 leaves no lap-time precursor on Lap 30. Gradient-boosted trees overfit training noise and worsened log-loss in both unseen seasons, so the regularized circuit prior SCB1 stayed in production.",
       },
     ],
     equationTitle: "Discrete-time survival hazard and cumulative survival",
@@ -211,90 +210,89 @@ const CHAPTERS: readonly ChapterEssay[] = [
     symbolLegend: [
       {
         sym: "h(t | x)",
-        meaning: "Instantaneous conditional probability of cliff onset in the next 3 laps.",
+        meaning: "Conditional probability of cliff onset in the next 3 laps.",
       },
       {
         sym: "S(t)",
-        meaning: "Probability a tyre survives to stint lap t without losing >= 0.65s.",
+        meaning: "Probability a tyre survives to stint lap t without losing 0.65s or more.",
       },
       {
         sym: "PR-AUC",
-        meaning: "Precision-Recall area, critical when rare events occur < 15% of laps.",
+        meaning: "Precision-Recall area, suited to events occurring on fewer than 15% of laps.",
       },
       {
         sym: "LogLoss",
-        meaning: "Strictly proper scoring rule that heavily punishes overconfident misses.",
+        meaning: "Proper scoring rule that penalizes overconfident misses.",
       },
     ],
     verdict:
-      "A credible ML engineer knows when NOT to ship ML. Proper out-of-sample scoring proved ML-5 CLIFF-GBDT adds real lift while ML-4 Safety Car trees destroy calibration.",
+      "Out-of-sample scoring decides what ships. ML-5 CLIFF-GBDT improved PR-AUC and log-loss in both holdout seasons, whereas ML-4 Safety Car trees hurt calibration.",
   },
   {
     id: "game-theory-crn",
     num: "05",
-    shortTitle: "CRN & Nash games",
-    title: "Parallel universes and pit-wall chess: Common Random Numbers, Stackelberg, and Nash",
+    shortTitle: "CRN and Nash games",
+    title: "Common Random Numbers, Stackelberg, and Nash pit strategy",
     subtitle:
-      "How variance reduction lets 200 simulated races beat 10,000 naive runs, and why pit strategy is a coupled two-player game.",
+      "How variance reduction lets 200 simulated races beat 10,000 independent runs, and why pit strategy is a coupled two-player game.",
     puzzle:
-      "You want to know whether boxing on Lap 13 beats boxing on Lap 15. If you run 200 independent Monte Carlo races for Lap 13 and 200 fresh random races for Lap 15, one batch might randomly draw two extra Safety Cars, creating a +/- 3 point swing that completely buries a real +0.4 point undercut advantage.",
+      "Suppose you compare pitting on Lap 13 against Lap 15. Run 200 independent Monte Carlo races for each option and one batch can draw two extra Safety Cars by chance. That random swing of 3 points hides a 0.4-point undercut gain.",
     steps: [
       {
-        heading: "1. Common Random Numbers (CRN) couple parallel universes",
-        body: "For any two random payoffs X and Y, Var(X - Y) = Var(X) + Var(Y) - 2 Cov(X, Y). By feeding the EXACT SAME pre-sampled random stream of Safety Cars, lap-time noise, pit-stop jitter, and rival pit decisions into both Lap 13 and Lap 15, Cov(X, Y) approaches 1. Random weather and incident noise cancels cleanly, exposing the true strategy delta in milliseconds.",
+        heading: "1. Common Random Numbers cancel shared noise",
+        body: "For two random payoffs X and Y, Var(X - Y) = Var(X) + Var(Y) - 2 Cov(X, Y). Reusing the same pre-sampled draws for Safety Cars, lap-time noise, pit-stop duration, and rival stops across Lap 13 and Lap 15 pushes Cov(X, Y) toward 1. Shared incident noise cancels out, leaving the strategy difference.",
       },
       {
-        heading: "2. Why single-car optimization gets ambushed by an undercut",
-        body: "Optimizing your car while assuming the rival behind follows an average static pit probability misses strategic reaction. If P2 boxes on Lap 13 onto fresh tyres and gains 1.6 seconds on their out-lap, P1 staying out on Lap 14 loses track position permanently. Pit calls form a coupled payoff bimatrix U_ego(i, j) and U_rival(i, j).",
+        heading: "2. Why single-car models miss rival undercuts",
+        body: "Holding the rival behind to a static pit probability ignores their response. If P2 pits on Lap 13 and gains 1.6 seconds on fresh tyres, P1 loses track position by staying out on Lap 14. Both cars interact through a payoff bimatrix U_ego(i, j) and U_rival(i, j).",
       },
       {
-        heading: "3. Sequential Stackelberg vs Mixed-Strategy Nash vs Teammate Split",
-        body: "Because pit lane entry happens lap by lap, whoever pits first acts as a Stackelberg leader: the rival sees you dive into the pit lane and plays their best response on the following lap. When neither car has a pure dominant move, Iterative Regret Matching finds the Mixed-Strategy Nash Equilibrium weights. When both cars drive for the SAME constructor, our solver maximizes U_ego + U_rival instead, automatically discovering split strategies that avoid double-stacking.",
+        heading: "3. Stackelberg, mixed Nash, and teammate splits",
+        body: "Pit entry happens lap by lap, so the first car to pit is the Stackelberg leader. The rival observes that stop and chooses its best response on the next lap. When no pure dominant strategy exists, iterative regret matching computes the mixed-strategy Nash weights. When both cars race for the same team, the solver maximizes U_ego + U_rival to find split strategies that avoid double-stacking.",
       },
     ],
-    equationTitle: "CRN variance collapse, Stackelberg, and Regret Matching",
+    equationTitle: "CRN variance collapse, Stackelberg, and regret matching",
     equationLines:
       "CRN Variance:   Var(U_13 - U_15) = Var(U_13) + Var(U_15) - 2 Cov(U_13, U_15)\nStackelberg:    i* = argmax_i  U_ego( i,  argmax_j U_rival(i, j) )\nRegret Match:   p_(t+1)(a) = max(0, R_t(a)) / Sum_b max(0, R_t(b))",
     symbolLegend: [
       {
         sym: "Cov(U_13, U_15)",
-        meaning: "High positive covariance created by reusing identical random draws.",
+        meaning: "Positive covariance created by reusing identical random draws.",
       },
       {
         sym: "argmax_j U_rival",
-        meaning: "Rival's rational best-response pit lap after seeing your choice i.",
+        meaning: "Rival's best-response pit lap after seeing your choice i.",
       },
-      { sym: "R_t(a)", meaning: "Cumulative counterfactual regret of not having played action a." },
+      { sym: "R_t(a)", meaning: "Cumulative counterfactual regret of not playing action a." },
       {
         sym: "U_ego + U_rival",
         meaning: "Constructor-points objective used to coordinate two teammates.",
       },
     ],
     verdict:
-      "Try sliding Midfield Rejoin Traffic Cost up from 0.2s to 1.6s in the lab on the right. Watch the undercut advantage flip into an overcut equilibrium where staying out beats boxing early.",
+      "Move Midfield traffic cost from 0.2s to 1.6s in the lab on the right to see the equilibrium switch from an undercut to an overcut.",
   },
   {
     id: "quali-econometrics",
     num: "06",
     shortTitle: "Qualifying econometrics",
-    title:
-      "Survivorship bias on Saturday: within-driver fixed effects and clean-air release geometry",
+    title: "Qualifying survivorship bias, fixed effects, and clean-air release",
     subtitle:
       "Why pooling Q1, Q2, and Q3 lap times exaggerates track evolution, and how ring-phase kinematics find clean air among 15 rivals.",
     puzzle:
-      "At Bahrain Qualifying, the median Q1 lap is 1:31.92 and the median Q3 lap is 1:30.84, a 1.08-second jump. Did the track surface really grip up by 1.1 seconds? Not entirely: the five slowest cars were eliminated after Q1 and five more after Q2, leaving only the fastest chassis on track in Q3.",
+      "In Bahrain Qualifying, the median lap drops 1.08 seconds from 1:31.92 in Q1 to 1:30.84 in Q3. Track grip explains only part of that drop. Q1 and Q2 eliminate the ten slowest cars, so Q3 averages include only the ten fastest chassis.",
     steps: [
       {
-        heading: "1. Within-driver first-differencing kills survivorship bias",
-        body: "This is a classic panel econometrics problem. Each car has an unobserved fixed speed effect alpha_i. If you subtract Driver i's first clean push lap (filtered within 103% of session best to drop aborted/cool-down laps) from Driver i's later push laps, alpha_i cancels out algebraically. Fitting robust Huber regression to those within-driver differences isolates pure track rubbering-in grip.",
+        heading: "1. Within-driver differencing removes survivorship bias",
+        body: "Each car has an unobserved baseline pace alpha_i. Subtracting Driver i's first clean push lap from Driver i's later push laps cancels alpha_i. Filtering to laps within 103% of session best drops aborted and cool-down laps, and Huber regression on the within-driver differences estimates track evolution.",
       },
       {
-        heading: "2. Why we drop track temperature inside a single 60-minute session",
-        body: "At sunset sessions like Bahrain, track temperature falls almost linearly with clock time. Putting both elapsed_min and track_temp into a 1-session regression causes multicollinearity: coefficients swing wildly and blow up out-of-sample Q3 error. Fitting regularized Huber slope on elapsed time alone cuts unseen Q3 holdout RMSE by 44% at Sakhir (0.583s vs naive 1.047s) and 63% at Silverstone (0.341s vs 0.910s).",
+        heading: "2. Dropping track temperature inside a single session",
+        body: "In sunset sessions such as Bahrain, track temperature drops nearly linearly with clock time. Including both elapsed_min and track_temp in one session causes multicollinearity, making fitted coefficients unstable and raising Q3 error. Fitting a regularized Huber slope on elapsed time alone cuts unseen Q3 holdout RMSE by 44% at Sakhir, from 1.047s to 0.583s, and by 63% at Silverstone, from 0.910s to 0.341s.",
       },
       {
-        heading: "3. Spatial-temporal ring-phase traffic projection",
-        body: "Waiting until the final 90 seconds of Q3 maximizes rubber grip, unless you catch a slow cool-down car at Turn 10. Representing the closed GPS loop as a circle phi in [0, 1), we project every active rival's out-lap (1.20x ref lap) and push-lap phase forward across 6 checkpoints per candidate garage-release second to balance dirty-air wake loss against grip gain.",
+        heading: "3. Ring-phase traffic projection",
+        body: "Waiting until the final 90 seconds of Q3 maximizes grip, unless your car catches a slow cool-down car in a corner. Representing the closed GPS circuit as a phase phi in [0, 1), APEX projects every rival's out-lap at 1.20 times reference pace and push-lap pace across 6 checkpoints for each release second, balancing dirty-air loss against track evolution.",
       },
     ],
     equationTitle: "Within-driver fixed-effects evolution and circular gap",
@@ -303,11 +301,11 @@ const CHAPTERS: readonly ChapterEssay[] = [
     symbolLegend: [
       {
         sym: "beta_evo",
-        meaning: "Pure track evolution grip gain in seconds per minute (negative = faster).",
+        meaning: "Track evolution grip gain in seconds per minute; negative means faster.",
       },
       {
         sym: "103% filter",
-        meaning: "Drops cool-down and aborted laps that would corrupt the Huber slope.",
+        meaning: "Drops cool-down and aborted laps that would skew the Huber slope.",
       },
       { sym: "phi(t)", meaning: "Normalized lap phase around the closed GPS loop in [0, 1)." },
       {
@@ -316,7 +314,7 @@ const CHAPTERS: readonly ChapterEssay[] = [
       },
     ],
     verdict:
-      "Raise the Required Clean-Air Gap slider on the right to see how strict pit-wall spacing rules narrow a 120-second Q3 run window down to one or two viable release seconds.",
+      "Raise the Required clean-air gap ahead slider on the right to see how tighter spacing narrows a 120-second Q3 window to one or two usable release slots.",
   },
 ];
 
@@ -795,7 +793,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
           </div>
 
           <div {...stylex.attrs(s.puzzleCallout)}>
-            <span {...stylex.attrs(s.puzzleTag)}>THE SUNDAY PUZZLE</span>
+            <span {...stylex.attrs(s.puzzleTag)}>RACE-DAY PROBLEM</span>
             <p {...stylex.attrs(s.prose)}>{chapter().puzzle}</p>
           </div>
 
@@ -817,7 +815,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               <For each={chapter().symbolLegend}>
                 {(item) => (
                   <div {...stylex.attrs(s.symRow)}>
-                    <code style={{ color: "#f5f6f8", "font-weight": "600" }}>{item.sym}</code> —{" "}
+                    <code style={{ color: "#f5f6f8", "font-weight": "600" }}>{item.sym}</code>:{" "}
                     {item.meaning}
                   </div>
                 )}
@@ -840,7 +838,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 if (prev) props.onSelectTopic(prev.id);
               }}
             >
-              ← Previous chapter
+              Previous chapter
             </button>
             <button
               type="button"
@@ -851,7 +849,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 if (next) props.onSelectTopic(next.id);
               }}
             >
-              Next chapter →
+              Next chapter
             </button>
           </div>
         </article>
@@ -860,10 +858,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
         <aside {...stylex.attrs(s.labCol)} aria-label="Interactive proof workbench">
           <Show when={props.activeTopic === "signal-causality"}>
             <div>
-              <h2 {...stylex.attrs(s.labTitle)}>Live lab: peel away fuel burn and spikes</h2>
+              <h2 {...stylex.attrs(s.labTitle)}>Live lab: remove fuel burn and spikes</h2>
               <p {...stylex.attrs(s.labSub)}>
-                Toggle fuel normalization and anomaly masking on real {props.bundle?.year ?? 2025}{" "}
-                {props.bundle?.circuit ?? "Sakhir"} laps. Watch the regression slope flip when fuel
+                Toggle fuel normalization and anomaly masking on {props.bundle?.year ?? 2025}{" "}
+                {props.bundle?.circuit ?? "Sakhir"} laps to see the regression slope shift when fuel
                 confounding is removed.
               </p>
             </div>
@@ -875,7 +873,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                   {...stylex.attrs(s.toggleBtn, excludeAnomalies() && s.toggleBtnOn)}
                   onClick={() => setExcludeAnomalies((v) => !v)}
                 >
-                  {excludeAnomalies() ? "Mask SC/Pit Spike: ON" : "Mask SC/Pit Spike: OFF"}
+                  {excludeAnomalies()
+                    ? "Mask Safety Car and pit spike: ON"
+                    : "Mask Safety Car and pit spike: OFF"}
                 </button>
                 <button
                   type="button"
@@ -883,7 +883,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                   {...stylex.attrs(s.toggleBtn, applyFuel() && s.toggleBtnOn)}
                   onClick={() => setApplyFuel((v) => !v)}
                 >
-                  {applyFuel() ? "Fuel Burn (-0.06s/L): ON" : "Fuel Burn (-0.06s/L): OFF"}
+                  {applyFuel() ? "Fuel burn (-0.06s/L): ON" : "Fuel burn (-0.06s/L): OFF"}
                 </button>
               </div>
               <label {...stylex.attrs(s.sliderLbl)}>
@@ -953,8 +953,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 );
               })()}
               <text x="34" y="198" fill="#9298a6" font-size="10.5" font-family="monospace">
-                {activeStintMeta().compound} stint (L{signalPoints()[0]?.lap ?? 1}–L
-                {signalPoints()[signalPoints().length - 1]?.lap ?? 18}) · Papaya = fitted wear slope
+                {activeStintMeta().compound} stint, Laps {signalPoints()[0]?.lap ?? 1} to{" "}
+                {signalPoints()[signalPoints().length - 1]?.lap ?? 18} · Orange line: fitted wear
+                slope
               </text>
             </svg>
           </Show>
@@ -963,8 +964,8 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
             <div>
               <h2 {...stylex.attrs(s.labTitle)}>Live lab: tune Kalman R, Q, and lambda</h2>
               <p {...stylex.attrs(s.labSub)}>
-                Push observation noise R high to make the filter skeptical of single-lap spikes, or
-                lower forgetting lambda to adapt faster to sudden tyre drop-offs.
+                Raise observation noise R to weight single-lap spikes less, or lower forgetting
+                lambda to adapt faster to sudden tyre drop-offs.
               </p>
             </div>
             <div {...stylex.attrs(s.controlsStack)}>
@@ -1067,7 +1068,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                         )}
                       </For>
                       <text x="34" y="198" fill="#9298a6" font-size="10.5" font-family="monospace">
-                        White = observed laps · Emerald = recursive Kalman posterior
+                        White: observed laps · Green: recursive Kalman posterior
                       </text>
                     </svg>
                   </>
@@ -1080,8 +1081,8 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
             <div>
               <h2 {...stylex.attrs(s.labTitle)}>Live lab: OnlineACI coverage vs sharpness</h2>
               <p {...stylex.attrs(s.labSub)}>
-                Replay delayed-feedback OnlineACI on real 5-lap-ahead forecasts. Compare static
-                intervals (gamma = 0) against adaptive conformal calibration.
+                Replay delayed-feedback OnlineACI on 5-lap-ahead forecasts. Compare static intervals
+                at gamma = 0 against adaptive conformal calibration.
               </p>
             </div>
             <div {...stylex.attrs(s.controlsStack)}>
@@ -1180,7 +1181,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
             </div>
             <div {...stylex.attrs(s.kpiStrip)}>
               <div>
-                <div {...stylex.attrs(s.kpiLbl)}>Median cliff lap (S=50%)</div>
+                <div {...stylex.attrs(s.kpiLbl)}>Median cliff lap, S = 50%</div>
                 <div {...stylex.attrs(s.kpiVal)}>Lap {lab4Res().medianCliffLap}</div>
               </div>
               <div>
@@ -1223,7 +1224,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                   .join(" ")}
               />
               <text x="34" y="185" fill="#9298a6" font-size="10.5" font-family="monospace">
-                Emerald = survival S(t) · Crimson dashed = hazard h(t) · Midline = 50%
+                Green: survival S(t) · Red dashed: hazard h(t) · Midline: 50%
               </text>
             </svg>
           </Show>
@@ -1233,7 +1234,7 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               <h2 {...stylex.attrs(s.labTitle)}>Live lab: 2x2 undercut vs overcut game</h2>
               <p {...stylex.attrs(s.labSub)}>
                 Adjust pit loss, fresh-tyre pace gain, and midfield traffic to see when the
-                equilibrium flips from aggressive undercut to patient overcut.
+                equilibrium switches from undercut to overcut.
               </p>
             </div>
             <div {...stylex.attrs(s.controlsStack)}>
@@ -1274,19 +1275,22 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
             <div {...stylex.attrs(s.kpiStrip)}>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Equilibrium</div>
-                <div {...stylex.attrs(s.kpiVal)}>{lab5Res().equilibriumType}</div>
+                <div {...stylex.attrs(s.kpiVal)}>
+                  {lab5Res().equilibriumType === "PURE_NASH" ? "Pure Nash" : "Mixed Nash"}
+                </div>
               </div>
               <div>
-                <div {...stylex.attrs(s.kpiLbl)}>Nash Box %</div>
+                <div {...stylex.attrs(s.kpiLbl)}>Nash box odds</div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   P1 {(lab5Res().nashP1BoxProb * 100).toFixed(0)}% · P2{" "}
                   {(lab5Res().nashP2BoxProb * 100).toFixed(0)}%
                 </div>
               </div>
               <div>
-                <div {...stylex.attrs(s.kpiLbl)}>Stackelberg Sequential Call</div>
+                <div {...stylex.attrs(s.kpiLbl)}>Stackelberg sequential call</div>
                 <div {...stylex.attrs(s.kpiVal)}>
-                  {lab5Res().stackelbergP1Action} → {lab5Res().stackelbergP2Response}
+                  P1 {lab5Res().stackelbergP1Action === "BOX_EARLY" ? "box early" : "stay out"}, P2{" "}
+                  {lab5Res().stackelbergP2Response === "BOX_EARLY" ? "box early" : "stay out"}
                 </div>
               </div>
             </div>

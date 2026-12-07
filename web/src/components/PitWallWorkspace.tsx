@@ -2,24 +2,27 @@ import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/solid-router";
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { compoundColor, compoundLetter, formatTimingGap } from "../lib/format";
+import { buildCausalGridAtLap } from "../lib/lapGridBuilder";
+import { detectUndercutThreat } from "../lib/pitwallSignals";
 import {
   caseBundle,
   ensurePitWallData,
-  liveRaceCount,
+  liveStatus,
   loadCaseSlug,
   manifest,
+  pitWallMode,
   qualiBundle,
   selectedCaseSlug,
-  selectedQualiSlug,
+  setPitWallMode,
   storeError,
 } from "../lib/pitwallStore";
 import { isLightTheme } from "../lib/theme";
 import { lightTheme, tokens } from "../styles/tokens.stylex";
-import type { CameraMode, DryCompound } from "../types";
+import type { CameraMode, DryCompound, IncidentScenarioId, RadioCallSummary } from "../types";
 import { AppShellNav } from "./AppShellNav";
-import { LiveCopilotPanel } from "./LiveCopilotPanel";
 import { LiveWasmSandbox } from "./LiveWasmSandbox";
 import { NashDuelPanel } from "./NashDuelPanel";
+import { RaceDecisionConsole } from "./RaceDecisionConsole";
 import { ScoredPaceChart } from "./ScoredPaceChart";
 import { TrackWebGPUStage } from "./TrackWebGPUStage";
 
@@ -251,6 +254,9 @@ const s = stylex.create({
     fontSize: "13px",
     fontWeight: 600,
     cursor: "pointer",
+    textDecoration: "none",
+    textAlign: "center",
+    display: "block",
   },
   ghostBtn: {
     padding: "7px 12px",
@@ -370,48 +376,92 @@ const s = stylex.create({
     textDecoration: "none",
     whiteSpace: "nowrap",
   },
-  // Slide-over Copilot & Live Stream Drawer
-  drawerBackdrop: {
-    position: "fixed",
-    inset: 0,
-    zIndex: 60,
-    backgroundColor: "rgba(0, 0, 0, 0.56)",
-    backdropFilter: "blur(6px)",
-    display: "flex",
-    justifyContent: "flex-end",
+  modeSeg: {
+    display: "inline-flex",
+    alignItems: "center",
+    padding: "3px",
+    borderRadius: "999px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: tokens.borderStrong,
+    backgroundColor: "rgba(10, 11, 16, 0.82)",
+    backdropFilter: "blur(14px)",
+    gap: "2px",
   },
-  drawerSheet: {
-    width: "min(760px, 100vw)",
-    height: "100%",
-    overflowY: "auto",
-    backgroundColor: tokens.bgCanvas,
-    borderLeftWidth: "1px",
-    borderLeftStyle: "solid",
-    borderLeftColor: tokens.borderSubtle,
-    padding: "24px",
+  modeBtn: {
+    padding: "5px 12px",
+    borderRadius: "999px",
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: tokens.textMuted,
+    fontFamily: "var(--font-mono)",
+    fontSize: "11px",
+    fontWeight: 600,
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+  },
+  modeBtnActive: {
+    backgroundColor: tokens.accentPapaya,
+    color: "#ffffff",
+  },
+  hudCallBox: {
+    padding: "10px 12px",
+    borderRadius: "10px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: tokens.borderStrong,
+    backgroundColor: "rgba(255, 77, 0, 0.08)",
     display: "flex",
     flexDirection: "column",
-    gap: "18px",
+    gap: "3px",
   },
-  drawerTop: {
+  hudCallStamp: {
+    fontFamily: "var(--font-display)",
+    fontSize: "14px",
+    fontWeight: 700,
+    color: tokens.accentPapaya,
+    letterSpacing: "-0.015em",
+  },
+  hudCallMeta: {
+    fontFamily: "var(--font-mono)",
+    fontSize: "11px",
+    color: tokens.textMuted,
+    fontVariantNumeric: "tabular-nums",
+  },
+  alertChip: {
+    padding: "5px 10px",
+    borderRadius: "999px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: tokens.accentPapaya,
+    backgroundColor: "rgba(255, 77, 0, 0.16)",
+    color: tokens.textPrimary,
+    fontFamily: "var(--font-mono)",
+    fontSize: "11px",
+    fontWeight: 600,
+    whiteSpace: "nowrap",
+  },
+  gridToggleRow: {
     display: "flex",
-    justifyContent: "space-between",
     alignItems: "center",
-    paddingBottom: "14px",
-    borderBottomWidth: "1px",
-    borderBottomStyle: "solid",
-    borderBottomColor: tokens.borderSubtle,
+    gap: "8px",
+    flexWrap: "wrap",
   },
 });
 
 export function PitWallWorkspace() {
   const [lapNumber, setLapNumber] = createSignal(11);
+  const [liveLap, setLiveLap] = createSignal(8);
+  const [livePlaying, setLivePlaying] = createSignal(false);
+  const [livePaceMs, setLivePaceMs] = createSignal(1800);
   const [camMode, setCamMode] = createSignal<CameraMode>("3d");
   const [autoOrbit, setAutoOrbit] = createSignal(true);
   const [rejoinPitLap, setRejoinPitLap] = createSignal<number | null>(null);
   const [rejoinDelayS, setRejoinDelayS] = createSignal(0);
   const [focusedDriver, setFocusedDriver] = createSignal<number | null>(null);
-  const [copilotOpen, setCopilotOpen] = createSignal(false);
+  const [activeScenario, setActiveScenario] = createSignal<IncidentScenarioId>("baseline");
+  const [latestCall, setLatestCall] = createSignal<RadioCallSummary | null>(null);
+  const [useCurrentLapGrid, setUseCurrentLapGrid] = createSignal(true);
 
   onSettled(() => {
     void ensurePitWallData();
@@ -422,17 +472,60 @@ export function PitWallWorkspace() {
     () => {
       const b = caseBundle();
       if (!b) return;
-      setLapNumber(b.decision_lap);
+      const startLive = Math.max(1, b.decision_lap - 3);
+      setLiveLap(startLive);
+      setLapNumber(pitWallMode() === "live" ? startLive : b.decision_lap);
       setFocusedDriver(b.target_driver_number);
       setRejoinPitLap(b.regret_curve.best_pit_lap ?? b.actual_pit_lap);
       setRejoinDelayS(0);
+      setActiveScenario("baseline");
     },
   );
+
+  createEffect(
+    () => [pitWallMode(), livePlaying(), livePaceMs(), caseBundle()?.total_laps ?? 57] as const,
+    ([mode, playing, paceMs, maxLaps]) => {
+      if (mode !== "live" || !playing) return;
+      const id = window.setInterval(() => {
+        setLiveLap((prev) => {
+          if (prev >= maxLaps) {
+            setLivePlaying(false);
+            return prev;
+          }
+          const next = prev + 1;
+          setLapNumber(next);
+          return next;
+        });
+      }, paceMs);
+      return () => window.clearInterval(id);
+    },
+  );
+
+  const switchMode = (next: "replay" | "live") => {
+    const b = caseBundle();
+    setPitWallMode(next);
+    if (next === "live") {
+      const preWindow = Math.max(1, (b?.decision_lap ?? 11) - 3);
+      setLiveLap(preWindow);
+      setLapNumber(preWindow);
+      setLivePlaying(true);
+    } else {
+      setLivePlaying(false);
+      if (b) setLapNumber(b.decision_lap);
+    }
+  };
+
+  const effectiveMaxLap = createMemo(() => {
+    const total = caseBundle()?.total_laps ?? 57;
+    return pitWallMode() === "live" ? Math.min(total, liveLap()) : total;
+  });
+
+  const safeLapNumber = createMemo(() => Math.min(lapNumber(), effectiveMaxLap()));
 
   const currentFrame = createMemo(() => {
     const b = caseBundle();
     if (!b || b.lap_timeline.length === 0) return null;
-    const target = lapNumber();
+    const target = safeLapNumber();
     return (
       b.lap_timeline.find((f) => f.lap_number === target) ??
       b.lap_timeline[Math.min(b.lap_timeline.length - 1, Math.max(0, target - 1))] ??
@@ -450,13 +543,30 @@ export function PitWallWorkspace() {
     return fr.cars.find((c) => c.driver_number === activeDriverNum()) ?? fr.cars[0] ?? null;
   });
 
-  const candidateLaps = createMemo(() => {
+  const undercutThreat = createMemo(() => detectUndercutThreat(currentFrame(), activeDriverNum()));
+
+  const deskGrid = createMemo(() => {
     const b = caseBundle();
-    if (!b) return [13, 15, 17, 19];
-    const opts = b.regret_curve.options
-      .map((o) => o.candidate_pit_lap)
-      .filter((x): x is number => x !== null);
-    return opts.length > 0 ? opts : [b.decision_lap + 2, b.decision_lap + 4, b.decision_lap + 6];
+    if (!b) return null;
+    if (!useCurrentLapGrid() && pitWallMode() === "replay") return b.sim_grid;
+    return buildCausalGridAtLap(b, safeLapNumber(), "baseline")?.grid ?? b.sim_grid;
+  });
+
+  const visibleScoredPoints = createMemo(() => {
+    const pts = caseBundle()?.scored_target_h5 ?? [];
+    if (pitWallMode() === "live") {
+      return pts.filter((p) => p.target_lap <= liveLap());
+    }
+    return pts;
+  });
+
+  const candidateLaps = createMemo(() => {
+    const g = deskGrid();
+    if (!g) return [13, 15, 17, 19];
+    const lap = g.decision_lap;
+    const maxL = Math.max(lap + 1, g.total_laps - 2);
+    const list = [lap + 1, lap + 2, lap + 4, lap + 6].filter((x) => x <= maxL);
+    return list.length > 0 ? list : [maxL];
   });
 
   const defaultCompound = createMemo<DryCompound>(() => {
@@ -476,14 +586,26 @@ export function PitWallWorkspace() {
         activeRoute="pitwall"
         floating
         rightSlot={
-          <button
-            id="open-copilot-btn"
-            type="button"
-            {...stylex.attrs(s.ghostBtn)}
-            onClick={() => setCopilotOpen(true)}
-          >
-            Strategy Copilot
-          </button>
+          <div {...stylex.attrs(s.modeSeg)} role="group" aria-label="Pit wall mode">
+            <button
+              id="mode-replay-btn"
+              type="button"
+              aria-pressed={pitWallMode() === "replay" ? "true" : "false"}
+              {...stylex.attrs(s.modeBtn, pitWallMode() === "replay" && s.modeBtnActive)}
+              onClick={() => switchMode("replay")}
+            >
+              Replay audit
+            </button>
+            <button
+              id="mode-live-btn"
+              type="button"
+              aria-pressed={pitWallMode() === "live" ? "true" : "false"}
+              {...stylex.attrs(s.modeBtn, pitWallMode() === "live" && s.modeBtnActive)}
+              onClick={() => switchMode("live")}
+            >
+              Live race day
+            </button>
+          </div>
         }
       />
 
@@ -530,13 +652,16 @@ export function PitWallWorkspace() {
                     {fr().track_status} · {fr().track_temp.toFixed(1)}°C
                   </span>
                   <span {...stylex.attrs(s.statusChip, isLightTheme() && s.statusChipLight)}>
-                    5-Lap SC Risk{" "}
+                    5-lap Safety Car risk{" "}
                     {fr().sc_hazard_next5 !== null
                       ? `${(fr().sc_hazard_next5! * 100).toFixed(1)}%`
                       : "—"}
                   </span>
                 </>
               )}
+            </Show>
+            <Show when={undercutThreat()}>
+              {(threat) => <span {...stylex.attrs(s.alertChip)}>{threat().label}</span>}
             </Show>
           </div>
         </div>
@@ -547,7 +672,9 @@ export function PitWallWorkspace() {
           aria-label="Live Timing Tower"
         >
           <div {...stylex.attrs(s.towerHead)}>
-            <span>LIVE TIMING · LAP {lapNumber()}</span>
+            <span>
+              {pitWallMode() === "live" ? "LIVE TIMING" : "TIMING"} · LAP {safeLapNumber()}
+            </span>
             <span>PIT %</span>
           </div>
           <div {...stylex.attrs(s.towerList)}>
@@ -614,9 +741,23 @@ export function PitWallWorkspace() {
               <div {...stylex.attrs(s.hudBigStat)}>
                 {car().driver_code} · P{car().live_position}
               </div>
+
+              <Show when={latestCall()}>
+                {(call) => (
+                  <div {...stylex.attrs(s.hudCallBox)}>
+                    <div {...stylex.attrs(s.hudCallStamp)}>{call().stamp}</div>
+                    <div {...stylex.attrs(s.hudCallMeta)}>
+                      {call().deltaPtsVsStayOut >= 0 ? "+" : ""}
+                      {call().deltaPtsVsStayOut.toFixed(2)} pts · Rejoin{" "}
+                      {call().rejoin?.summary ?? "—"}
+                    </div>
+                  </div>
+                )}
+              </Show>
+
               <div {...stylex.attrs(s.hudMetaGrid)}>
                 <div>
-                  <div {...stylex.attrs(s.hudLabel)}>Tyre wear (Kalman)</div>
+                  <div {...stylex.attrs(s.hudLabel)}>Kalman wear slope</div>
                   <div {...stylex.attrs(s.hudVal)}>
                     {car().deg_slope_mean !== null
                       ? `${car().deg_slope_mean! >= 0 ? "+" : ""}${car().deg_slope_mean!.toFixed(3)} s/L`
@@ -646,16 +787,26 @@ export function PitWallWorkspace() {
                   </div>
                 </div>
               </div>
+              <a href="#decision-console" {...stylex.attrs(s.papayaBtn)}>
+                Open incident console
+              </a>
               <button
                 type="button"
-                {...stylex.attrs(s.papayaBtn)}
-                onClick={() => setCopilotOpen(true)}
+                {...stylex.attrs(s.ghostBtn)}
+                onClick={() => {
+                  if (pitWallMode() === "live") {
+                    setLivePlaying((v) => !v);
+                  } else {
+                    switchMode("live");
+                  }
+                }}
               >
-                Ask Strategy Engineer
+                {pitWallMode() === "live"
+                  ? livePlaying()
+                    ? `Pause live clock at Lap ${liveLap()}`
+                    : `Resume live clock from Lap ${liveLap()}`
+                  : "Start live race day clock"}
               </button>
-              <a href="#strategy-desk" {...stylex.attrs(s.ghostBtn)}>
-                Open Pit-Window &amp; Nash Solver ↓
-              </a>
             </aside>
           )}
         </Show>
@@ -668,7 +819,7 @@ export function PitWallWorkspace() {
               {...stylex.attrs(s.camBtn, camMode() === "3d" && s.camBtnActive)}
               onClick={() => setCamMode("3d")}
             >
-              3D CAD
+              3D view
             </button>
             <button
               type="button"
@@ -700,14 +851,16 @@ export function PitWallWorkspace() {
                   class="mono"
                   style={{ "font-size": "12px", "font-weight": "700", "white-space": "nowrap" }}
                 >
-                  LAP {lapNumber()} / {b().total_laps}
+                  {pitWallMode() === "live"
+                    ? `LIVE L${safeLapNumber()} / ${liveLap()}`
+                    : `LAP ${safeLapNumber()} / ${b().total_laps}`}
                 </span>
                 <input
                   id="lap-scrubber"
                   type="range"
                   min="1"
-                  max={String(b().total_laps)}
-                  value={String(lapNumber())}
+                  max={String(effectiveMaxLap())}
+                  value={String(safeLapNumber())}
                   aria-label="Race lap scrubber"
                   onInput={(e) => setLapNumber(Number(e.currentTarget.value))}
                 />
@@ -715,16 +868,54 @@ export function PitWallWorkspace() {
             )}
           </Show>
 
-          <Show when={caseBundle()}>
-            {(b) => (
+          <Show
+            when={pitWallMode() === "live"}
+            fallback={
+              <Show when={caseBundle()}>
+                {(b) => (
+                  <button
+                    type="button"
+                    {...stylex.attrs(s.camBtn)}
+                    onClick={() => setLapNumber(b().decision_lap)}
+                  >
+                    Decision lap {b().decision_lap}
+                  </button>
+                )}
+              </Show>
+            }
+          >
+            <div {...stylex.attrs(s.dockGroup)}>
+              <button
+                id="live-play-btn"
+                type="button"
+                {...stylex.attrs(s.camBtn, livePlaying() && s.camBtnActive)}
+                onClick={() => setLivePlaying((v) => !v)}
+              >
+                {livePlaying() ? "Pause" : "Play"}
+              </button>
+              <button
+                id="live-step-btn"
+                type="button"
+                {...stylex.attrs(s.camBtn)}
+                onClick={() => {
+                  const maxL = caseBundle()?.total_laps ?? 57;
+                  const next = Math.min(maxL, liveLap() + 1);
+                  setLiveLap(next);
+                  setLapNumber(next);
+                }}
+              >
+                +1 lap
+              </button>
               <button
                 type="button"
                 {...stylex.attrs(s.camBtn)}
-                onClick={() => setLapNumber(b().decision_lap)}
+                onClick={() =>
+                  setLivePaceMs((ms) => (ms === 1800 ? 900 : ms === 900 ? 3500 : 1800))
+                }
               >
-                Decision L{b().decision_lap}
+                {livePaceMs() === 900 ? "Fast" : livePaceMs() === 3500 ? "Slow" : "1x"}
               </button>
-            )}
+            </div>
           </Show>
         </div>
       </section>
@@ -740,7 +931,26 @@ export function PitWallWorkspace() {
         <Show when={caseBundle()}>
           {(b) => (
             <>
-              {/* Band 1: Counterfactual Strategy & Two-Car Game Theory */}
+              {/* Band 1: Race-Only Decision Console (Live Triggers + Replay Audit / Live Monitor) */}
+              <RaceDecisionConsole
+                bundle={b()}
+                mode={pitWallMode()}
+                currentLap={safeLapNumber()}
+                liveLap={liveLap()}
+                currentFrame={currentFrame()}
+                targetDriverNumber={activeDriverNum()}
+                liveStatus={liveStatus()}
+                activeScenario={activeScenario()}
+                onScenarioChange={(sc) => setActiveScenario(sc)}
+                onRadioCallUpdate={(call) => setLatestCall(call)}
+                onSelectRejoinOverlay={(lap, delay) => {
+                  setRejoinPitLap(lap);
+                  setRejoinDelayS(delay);
+                }}
+                onJumpToLap={(lap) => setLapNumber(Math.min(lap, effectiveMaxLap()))}
+              />
+
+              {/* Band 2: Full Pit-Window Sensitivity & Two-Car Nash Solver */}
               <section style={{ display: "flex", "flex-direction": "column", gap: "22px" }}>
                 <div {...stylex.attrs(s.bandHead)}>
                   <div>
@@ -748,55 +958,67 @@ export function PitWallWorkspace() {
                       Pit-window simulation and undercut game theory
                     </h2>
                     <p {...stylex.attrs(s.bandLead)}>
-                      Boxing one lap early buys fresh-tyre pace to leapfrog the car ahead (an
-                      undercut), unless pit loss drops you behind a midfield DRS train. Below, the
-                      20-car Monte Carlo engine replays the rest of the Grand Prix under shared
-                      random scenarios, then solves the two-car Stackelberg and Nash equilibrium
-                      against your closest rival.
+                      Pitting one lap early gives fresh tyres to pass the car ahead. That undercut
+                      fails if pit-lane loss drops you behind midfield traffic. The 20-car simulator
+                      below replays the remaining laps under shared random scenarios, then solves
+                      the Stackelberg and Nash pit game against your nearest rival.
                     </p>
                   </div>
-                  <Link to="/learn" {...stylex.attrs(s.editorialLink)}>
-                    How CRN &amp; Nash work →
-                  </Link>
+                  <div {...stylex.attrs(s.gridToggleRow)}>
+                    <Show when={pitWallMode() === "replay"}>
+                      <button
+                        type="button"
+                        {...stylex.attrs(s.camBtn, useCurrentLapGrid() && s.camBtnActive)}
+                        onClick={() => setUseCurrentLapGrid((v) => !v)}
+                      >
+                        {useCurrentLapGrid()
+                          ? `Using Lap ${safeLapNumber()} grid`
+                          : `Using Decision Lap ${b().decision_lap} grid`}
+                      </button>
+                    </Show>
+                    <Link to="/learn" {...stylex.attrs(s.editorialLink)}>
+                      Read the game-theory guide
+                    </Link>
+                  </div>
                 </div>
 
                 <LiveWasmSandbox
-                  grid={b().sim_grid}
+                  grid={deskGrid()}
                   defaultDriverNumber={activeDriverNum()}
                   defaultCompound={defaultCompound()}
                   candidateLaps={candidateLaps()}
-                  actualPitLap={b().actual_pit_lap}
+                  actualPitLap={pitWallMode() === "replay" ? b().actual_pit_lap : null}
                   onSelectPitLap={(lap, delay) => {
                     setRejoinPitLap(lap);
                     setRejoinDelayS(delay);
                   }}
                 />
 
-                <NashDuelPanel grid={b().sim_grid} defaultEgoNumber={activeDriverNum()} />
+                <NashDuelPanel grid={deskGrid()} defaultEgoNumber={activeDriverNum()} />
               </section>
 
-              {/* Band 2: Causal Pace Forecast & Conformal Calibration */}
+              {/* Band 3: Causal Pace Forecast & Conformal Calibration */}
               <section style={{ display: "flex", "flex-direction": "column", gap: "22px" }}>
                 <div {...stylex.attrs(s.bandHead)}>
                   <div>
                     <h2 {...stylex.attrs(s.bandTitle)}>
-                      5-lap ex-ante pace forecast and adaptive uncertainty
+                      5-lap causal pace forecast and adaptive uncertainty
                     </h2>
                     <p {...stylex.attrs(s.bandLead)}>
-                      Every prediction on this chart was locked in strictly 5 laps before the lap
-                      took place for {b().target_driver_code}. The hybrid ML-1 model adjusts a
-                      recursive Kalman pace filter using residual boosted trees, while OnlineACI
-                      widens or tightens the shaded 80% interval automatically whenever grip shifts.
+                      APEX locked in every forecast on this chart 5 laps before{" "}
+                      {b().target_driver_code} ran that lap. The ML-1 model corrects a recursive
+                      Kalman pace filter with residual gradient-boosted trees. OnlineACI widens or
+                      tightens the shaded 80% band after each lap as track grip shifts.
                     </p>
                   </div>
                   <Link to="/learn" {...stylex.attrs(s.editorialLink)}>
-                    Read First-Principles Guide →
+                    Read the first-principles guide
                   </Link>
                 </div>
 
                 <ScoredPaceChart
-                  points={b().scored_target_h5}
-                  decisionLap={b().decision_lap}
+                  points={visibleScoredPoints()}
+                  decisionLap={pitWallMode() === "live" ? safeLapNumber() : b().decision_lap}
                   circuit={b().circuit}
                 />
               </section>
@@ -804,45 +1026,6 @@ export function PitWallWorkspace() {
           )}
         </Show>
       </main>
-
-      {/* Slide-Over Strategy Engineer Copilot & Live Causal Stream */}
-      <Show when={copilotOpen()}>
-        <div
-          {...stylex.attrs(s.drawerBackdrop)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Strategy Engineer Copilot"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setCopilotOpen(false);
-          }}
-        >
-          <div {...stylex.attrs(s.drawerSheet)}>
-            <div {...stylex.attrs(s.drawerTop)}>
-              <h2 style={{ margin: 0, "font-family": "var(--font-display)", "font-size": "20px" }}>
-                Strategy Engineer &amp; Live Causal Feed
-              </h2>
-              <button
-                id="close-copilot-btn"
-                type="button"
-                {...stylex.attrs(s.ghostBtn)}
-                onClick={() => setCopilotOpen(false)}
-              >
-                Close
-              </button>
-            </div>
-
-            <LiveCopilotPanel
-              caseSlug={selectedCaseSlug()}
-              qualiSlug={selectedQualiSlug()}
-              bundle={caseBundle()}
-              qualiBundle={qualiBundle()}
-              manifest={manifest()}
-              liveRaceCount={liveRaceCount()}
-              onJumpToLap={(lap) => setLapNumber(lap)}
-            />
-          </div>
-        </div>
-      </Show>
     </div>
   );
 }

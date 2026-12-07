@@ -177,8 +177,9 @@ export function ScoredPaceChart(props: ScoredPaceChartProps) {
         </For>
       </svg>
       <p {...stylex.attrs(styles.legend)}>
-        Causal H=+5 pace scored ex-ante on {props.circuit}. Shaded band shows 80% Online ACI;
-        scarlet dots mark laps outside the asymmetric 80% interval.
+        Each point compares the actual lap time on {props.circuit} with the forecast locked in 5
+        laps earlier. The shaded band is the 80% OnlineACI interval, and red dots mark laps outside
+        that band.
       </p>
     </div>
   );

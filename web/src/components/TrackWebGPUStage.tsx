@@ -1124,7 +1124,9 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
               hCtx.textAlign = "left";
               hCtx.fillStyle = latest.isLight ? "#0f172a" : "#eef2f7";
               hCtx.font = "600 12px 'Plus Jakarta Sans', system-ui, sans-serif";
-              const gpsTag = builtCircuit.usesRealGps ? "FIA GPS Track Geometry" : "Circuit Model";
+              const gpsTag = builtCircuit.usesRealGps
+                ? "FIA GPS track geometry"
+                : "Circuit centerline";
               hCtx.fillText(
                 `${builtCircuit.name}  |  ${builtCircuit.lengthKm}  |  ${gpsTag}`,
                 14,
@@ -1137,7 +1139,7 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
             hCtx.fillStyle = latest.isLight ? "#334155" : "#94a3b8";
             const legend =
               latest.overlayMode === "telemetry"
-                ? `Track rail: Green = ${latest.driverACode} faster mini-sector  |  Red = ${latest.driverBCode} faster  |  Gold beacon = chart cursor`
+                ? `Track rail: Green = ${latest.driverACode} faster mini-sector  |  Red = ${latest.driverBCode} faster  |  Gold marker = chart cursor`
                 : latest.overlayMode === "qualifying"
                   ? "Cars: Red = Push lap  |  Amber = Out lap  |  Cyan = Cool-down  |  Green rail = Optimal clean-air window"
                   : "Track rail: Red = Sector 1  |  Blue = Sector 2  |  Violet = Sector 3  |  Pulsing blue chevron = Projected pit rejoin";

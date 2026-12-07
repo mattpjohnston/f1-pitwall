@@ -135,7 +135,7 @@ export function AppShellNav(props: AppShellNavProps) {
             aria-current={props.activeRoute === "pitwall" ? "page" : undefined}
             {...stylex.attrs(s.navLink, props.activeRoute === "pitwall" && s.navLinkActive)}
           >
-            Pit Wall
+            Pit wall
           </Link>
           <Link
             id="nav-qualifying"
@@ -143,7 +143,7 @@ export function AppShellNav(props: AppShellNavProps) {
             aria-current={props.activeRoute === "qualifying" ? "page" : undefined}
             {...stylex.attrs(s.navLink, props.activeRoute === "qualifying" && s.navLinkActive)}
           >
-            Qualifying &amp; 20Hz
+            Qualifying and 20Hz
           </Link>
           <Link
             id="nav-learn"
@@ -151,7 +151,7 @@ export function AppShellNav(props: AppShellNavProps) {
             aria-current={props.activeRoute === "learn" ? "page" : undefined}
             {...stylex.attrs(s.navLink, props.activeRoute === "learn" && s.navLinkActive)}
           >
-            First Principles
+            First principles
           </Link>
           <Link
             id="nav-benchmarks"
@@ -159,7 +159,7 @@ export function AppShellNav(props: AppShellNavProps) {
             aria-current={props.activeRoute === "benchmarks" ? "page" : undefined}
             {...stylex.attrs(s.navLink, props.activeRoute === "benchmarks" && s.navLinkActive)}
           >
-            86-GP Benchmarks
+            86-GP benchmarks
           </Link>
         </nav>
 
@@ -171,7 +171,7 @@ export function AppShellNav(props: AppShellNavProps) {
             {...stylex.attrs(s.themeBtn)}
             onClick={() => toggleTheme()}
           >
-            {isLightTheme() ? "Carbon" : "Daylight"}
+            {isLightTheme() ? "Dark" : "Light"}
           </button>
         </div>
       </div>

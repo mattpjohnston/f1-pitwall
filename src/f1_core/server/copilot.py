@@ -160,20 +160,21 @@ def run_pitwall_copilot(
             return CopilotResponse(
                 intent="telemetry_corners",
                 headline="Telemetry unavailable for selected qualifying session",
-                recommendation_badge="NO_TELEMETRY",
-                answer=f"No paired 20Hz car_data traces cached for {req.quali_slug}.",
+                recommendation_badge="NO TELEMETRY",
+                answer=f"No paired 20Hz telemetry traces are available for {req.quali_slug}.",
                 tool_receipts=[],
             )
         top_corners = sorted(tc.corners, key=lambda c: abs(c.corner_time_delta_s), reverse=True)[:3]
         biggest = top_corners[0] if top_corners else None
         corner_note = (
-            f"Largest corner swing is Turn zone #{biggest.corner_index} "
-            f"(s={biggest.s_norm:.2f}): {tc.driver_a_code} apex {biggest.apex_speed_a_kph:.0f} kph "
-            f"vs {tc.driver_b_code} {biggest.apex_speed_b_kph:.0f} kph "
-            f"(braking delta {biggest.braking_point_delta_m:+.1f} m, "
-            f"dt {biggest.corner_time_delta_s:+.3f}s)."
+            f"The largest corner swing is at Corner {biggest.corner_index}, at "
+            f"{biggest.s_norm * 100:.0f}% lap distance. {tc.driver_a_code} carries "
+            f"{biggest.apex_speed_a_kph:.0f} kph at the apex against "
+            f"{biggest.apex_speed_b_kph:.0f} kph for {tc.driver_b_code}, with a "
+            f"{biggest.braking_point_delta_m:+.1f} m braking delta and "
+            f"{biggest.corner_time_delta_s:+.3f}s time delta."
             if biggest
-            else "No heavy braking zone exceeded 45 kph delta."
+            else "No heavy braking zone exceeded a 45 kph speed drop."
         )
         sec_a = sum(1 for ms in tc.mini_sectors if ms.winner == "A")
         sec_b = sum(1 for ms in tc.mini_sectors if ms.winner == "B")
@@ -193,17 +194,14 @@ def run_pitwall_copilot(
         )
         return CopilotResponse(
             intent="telemetry_corners",
-            headline=(
-                f"{tc.driver_a_code} vs {tc.driver_b_code} "
-                f"({tc.lap_delta_s:+.3f}s) · {intel.circuit}"
-            ),
-            recommendation_badge=f"{tc.driver_a_code} +{sec_a}/{len(tc.mini_sectors)} SECTORS",
+            headline=f"{tc.driver_a_code} vs {tc.driver_b_code} at {intel.circuit}",
+            recommendation_badge=f"{tc.driver_a_code} {sec_a}/{len(tc.mini_sectors)} SECTORS",
             answer=(
-                f"{tc.driver_a_code} ({tc.driver_a_lap_s:.3f}s) beats {tc.driver_b_code} "
-                f"({tc.driver_b_lap_s:.3f}s) by {abs(tc.lap_delta_s):.3f}s "
-                f"across {tc.track_length_m:.0f}m. "
-                f"Full throttle: {tc.full_throttle_pct_a:.1f}% vs {tc.full_throttle_pct_b:.1f}%; "
-                f"top speed: {tc.top_speed_a_kph:.0f} vs {tc.top_speed_b_kph:.0f} kph. "
+                f"{tc.driver_a_code} sets {tc.driver_a_lap_s:.3f}s, beating "
+                f"{tc.driver_b_code} at {tc.driver_b_lap_s:.3f}s by {abs(tc.lap_delta_s):.3f}s "
+                f"over {tc.track_length_m:.0f} m. Full-throttle share is "
+                f"{tc.full_throttle_pct_a:.1f}% versus {tc.full_throttle_pct_b:.1f}%, and top "
+                f"speed is {tc.top_speed_a_kph:.0f} versus {tc.top_speed_b_kph:.0f} kph. "
                 f"{corner_note}"
             ),
             tool_receipts=[receipt],
@@ -235,19 +233,20 @@ def run_pitwall_copilot(
         return CopilotResponse(
             intent="qualifying_traffic",
             headline=(
-                f"Optimal Release +{rw.optimal_release_offset_s}s · "
-                f"Clean Air {rw.optimal_clean_air_score:.0f}/100"
+                f"Optimal release +{rw.optimal_release_offset_s}s · "
+                f"Clean air {rw.optimal_clean_air_score:.0f}/100"
             ),
             recommendation_badge=f"RELEASE +{rw.optimal_release_offset_s}s",
             answer=(
-                f"At {intel.circuit} ({intel.year} Q3), releasing at "
-                f"+{rw.optimal_release_offset_s}s into the run window yields clean-air score "
-                f"{rw.optimal_clean_air_score:.1f}/100 (net delta {rw.optimal_net_delta_s:+.3f}s) "
-                f"across {len(rw.rival_bubbles)} active rivals. Track evolution is "
-                f"{evo.slope_s_per_min:+.4f} s/min ({evo.total_session_gain_s:+.3f}s session; "
-                f"Q3 holdout RMSE {evo.holdout_q3_rmse_s:.3f}s vs naive "
-                f"{evo.naive_zero_evo_q3_rmse_s:.3f}s). Cutoffs: Q1 P15 {co.q1_cutoff_p15_s:.3f}s, "
-                f"Q2 P10 {co.q2_cutoff_p10_s:.3f}s, Pole {co.pole_lap_s:.3f}s."
+                f"In {intel.year} Q3 at {intel.circuit}, releasing at "
+                f"+{rw.optimal_release_offset_s}s scores {rw.optimal_clean_air_score:.1f}/100 for "
+                f"clean air against {len(rw.rival_bubbles)} rivals on track, for a net gain of "
+                f"{rw.optimal_net_delta_s:+.3f}s. Track evolution is "
+                f"{evo.slope_s_per_min:+.4f} s/min, or {evo.total_session_gain_s:+.3f}s over the "
+                f"session, with Q3 holdout RMSE of {evo.holdout_q3_rmse_s:.3f}s versus "
+                f"{evo.naive_zero_evo_q3_rmse_s:.3f}s for the zero-evolution baseline. Session "
+                f"cut-offs are Q1 P15 at {co.q1_cutoff_p15_s:.3f}s, Q2 P10 at "
+                f"{co.q2_cutoff_p10_s:.3f}s, and pole at {co.pole_lap_s:.3f}s."
             ),
             tool_receipts=[receipt],
         )
@@ -273,13 +272,14 @@ def run_pitwall_copilot(
         )
         return CopilotResponse(
             intent="model_gates",
-            headline=f"86-Race Gate: {len(passed)} Promoted · {len(rejected)} Honestly Rejected",
-            recommendation_badge="HOLDOUT_GATED",
+            headline=f"86-race holdout gates: {len(passed)} promoted, {len(rejected)} rejected",
+            recommendation_badge="HOLDOUT AUDIT",
             answer=(
-                f"Across {manifest['n_races_train']} train + {manifest['n_races_2025']} "
-                f"unseen 2025 + {manifest['n_races_2026']} unseen 2026 races: Promoted ML "
-                f"modules are {', '.join(passed)}. Rejected out-of-sample candidates where "
-                f"classical DS baselines won cleanly are: {', '.join(rejected)}."
+                f"Each model trained on {manifest['n_races_train']} races from 2023 and 2024, "
+                f"then scored on {manifest['n_races_2025']} unseen 2025 races and "
+                f"{manifest['n_races_2026']} unseen 2026 races. Promoted models: "
+                f"{', '.join(passed)}. Rejected models where statistical baselines won: "
+                f"{', '.join(rejected)}."
             ),
             tool_receipts=[receipt],
         )
@@ -317,7 +317,7 @@ def run_pitwall_copilot(
         )
         dt_ms = (time.perf_counter() - t0) * 1000.0
         receipt = CopilotToolReceipt(
-            tool_name="f1_core_sim.solve_nash_pit_duel_rust",
+            tool_name="solve_nash_pit_duel",
             runtime_ms=round(dt_ms, 2),
             inputs={
                 "circuit": grid.circuit,
@@ -336,28 +336,29 @@ def run_pitwall_copilot(
             },
         )
         coop_str = (
-            f"Teammate Constructor-Points split peaks at {duel.ego_driver_code} "
-            f"L{duel.cooperative_ego_lap} / {duel.rival_driver_code} "
-            f"L{duel.cooperative_rival_lap} ({duel.cooperative_combined_points:.1f} pts)."
+            f"Teammate constructor points peak at {duel.ego_driver_code} on Lap "
+            f"{duel.cooperative_ego_lap} and {duel.rival_driver_code} on Lap "
+            f"{duel.cooperative_rival_lap} for {duel.cooperative_combined_points:.1f} points."
             if duel.same_team
-            else f"Mixed Nash expected points: {duel.ego_driver_code} "
-            f"{duel.nash_ego_expected_points:.2f} vs {duel.rival_driver_code} "
-            f"{duel.nash_rival_expected_points:.2f}."
+            else f"Mixed-strategy Nash expected points are {duel.nash_ego_expected_points:.2f} "
+            f"for {duel.ego_driver_code} versus {duel.nash_rival_expected_points:.2f} for "
+            f"{duel.rival_driver_code}."
         )
         return CopilotResponse(
             intent="nash_duel",
             headline=(
-                f"{duel.ego_driver_code} vs {duel.rival_driver_code} ({grid.circuit} L{d_lap}): "
-                f"Stackelberg Box L{duel.stackelberg_ego_lap} ({compound})"
+                f"{duel.ego_driver_code} vs {duel.rival_driver_code} at {grid.circuit}, "
+                f"Lap {d_lap}: pit Lap {duel.stackelberg_ego_lap} for {compound}"
             ),
-            recommendation_badge=f"BOX L{duel.stackelberg_ego_lap} · {compound}",
+            recommendation_badge=f"BOX LAP {duel.stackelberg_ego_lap} · {compound}",
             answer=(
-                f"Coupled 20-car strategy simulation ({req.n_rollouts} rollouts, {dt_ms:.1f} ms): "
-                f"If {duel.ego_driver_code} commits to Box Lap {duel.stackelberg_ego_lap} "
-                f"for {compound}, {duel.rival_driver_code}'s best response is Lap "
-                f"{duel.stackelberg_rival_response_lap}, yielding "
-                f"{duel.stackelberg_ego_points:.2f} expected pts for {duel.ego_driver_code} "
-                f"with {duel.stackelberg_prob_ego_ahead * 100.0:.1f}% P(ahead). {coop_str}"
+                f"Across {req.n_rollouts} coupled 20-car simulations in {dt_ms:.1f} ms, if "
+                f"{duel.ego_driver_code} pits on Lap {duel.stackelberg_ego_lap} for {compound}, "
+                f"{duel.rival_driver_code}'s best response is Lap "
+                f"{duel.stackelberg_rival_response_lap}. That gives {duel.ego_driver_code} "
+                f"{duel.stackelberg_ego_points:.2f} expected points and a "
+                f"{duel.stackelberg_prob_ego_ahead * 100.0:.1f}% chance of finishing ahead. "
+                f"{coop_str}"
             ),
             tool_receipts=[receipt],
         )
@@ -384,7 +385,7 @@ def run_pitwall_copilot(
     dt_ms = (time.perf_counter() - t0) * 1000.0
     best_opt = max(curve.options, key=lambda o: o.expected_points)
     receipt = CopilotToolReceipt(
-        tool_name="f1_core_sim.sweep_pit_rust",
+        tool_name="sweep_pit_window",
         runtime_ms=round(dt_ms, 2),
         inputs={
             "circuit": grid.circuit,
@@ -402,15 +403,17 @@ def run_pitwall_copilot(
     )
     return CopilotResponse(
         intent="pit_window",
-        headline=f"{ego_car.driver_code} Optimal Pit Window: Lap {curve.best_pit_lap} ({compound})",
-        recommendation_badge=f"BOX L{curve.best_pit_lap} · {curve.best_expected_points:.1f} PTS",
+        headline=(
+            f"{ego_car.driver_code} optimal pit window: Lap {curve.best_pit_lap} on {compound}"
+        ),
+        recommendation_badge=f"BOX LAP {curve.best_pit_lap} · {curve.best_expected_points:.1f} PTS",
         answer=(
-            f"20-car Monte Carlo sweep ({req.n_rollouts} rollouts, {dt_ms:.1f} ms) at "
-            f"{grid.circuit} L{d_lap}: Best stop for {ego_car.driver_code} is Lap "
-            f"{curve.best_pit_lap} onto {compound} (E[Pts]={curve.best_expected_points:.2f}, "
-            f"E[Pos]=P{best_opt.expected_finish_pos:.2f}, "
-            f"P(Podium)={best_opt.prob_podium * 100.0:.1f}%, "
-            f"traffic delay {best_opt.expected_traffic_delay_s:.2f}s)."
+            f"Across {req.n_rollouts} 20-car simulations from Lap {d_lap} at {grid.circuit} in "
+            f"{dt_ms:.1f} ms, the best stop for {ego_car.driver_code} is Lap {curve.best_pit_lap} "
+            f"onto {compound}. Expected finish is P{best_opt.expected_finish_pos:.2f} with "
+            f"{curve.best_expected_points:.2f} expected points, a "
+            f"{best_opt.prob_podium * 100.0:.1f}% podium chance, and "
+            f"{best_opt.expected_traffic_delay_s:.2f}s of expected rejoin traffic delay."
         ),
         tool_receipts=[receipt],
     )

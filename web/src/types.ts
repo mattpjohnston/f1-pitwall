@@ -431,3 +431,65 @@ export interface CopilotResponse {
   answer: string;
   tool_receipts: CopilotToolReceipt[];
 }
+
+export type PitWallMode = "replay" | "live";
+
+export type IncidentScenarioId =
+  | "baseline"
+  | "sc_now"
+  | "rival_boxes_now"
+  | "slow_stop"
+  | "deg_spike";
+
+export interface LiveSessionInfo {
+  session_key: number;
+  year: number;
+  circuit: string;
+  country: string;
+  session_name: string;
+  session_type: string;
+  date_start: string;
+  date_end: string | null;
+  scheduled_laps: number;
+}
+
+export interface LiveStatusResponse {
+  state: "live_active" | "live_auth_required" | "idle" | "offline";
+  checked_at_utc: string;
+  openf1_authenticated: boolean;
+  message: string;
+  active_session: LiveSessionInfo | null;
+  next_session: LiveSessionInfo | null;
+  latest_completed_session: LiveSessionInfo | null;
+  poll_interval_s: number;
+}
+
+export interface LiveAlert {
+  id: string;
+  lap: number;
+  severity: "critical" | "warn" | "info";
+  tag: string;
+  message: string;
+}
+
+export interface RejoinProjection {
+  projectedPosition: number;
+  carAheadCode: string | null;
+  gapToCarAheadS: number | null;
+  carBehindCode: string | null;
+  gapToCarBehindS: number | null;
+  inTraffic: boolean;
+  summary: string;
+}
+
+export interface RadioCallSummary {
+  stamp: string;
+  tone: "papaya" | "amber" | "green" | "blue";
+  rationale: string;
+  deltaPtsVsStayOut: number;
+  recommendedLap: number | null;
+  finishRange: string;
+  probAheadPct: number | null;
+  rejoin: RejoinProjection | null;
+  runtimeMs: number;
+}

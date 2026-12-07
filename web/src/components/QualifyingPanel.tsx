@@ -200,12 +200,12 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
     <div style={{ display: "flex", "flex-direction": "column", gap: "16px" }}>
       <div {...stylex.attrs(s.head)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>Saturday qualifying intelligence and traffic optimizer</h2>
+          <h2 {...stylex.attrs(s.title)}>Qualifying track evolution and garage release timing</h2>
           <p {...stylex.attrs(s.sub)}>
-            Releasing too early misses late-session track grip; releasing too late risks dirty air
-            or impeding behind slower cool-down cars. This panel fits within-driver Huber track
-            evolution (removing Q1-to-Q3 survivorship bias), scores every 4-second garage release
-            slot across active rivals, and forecasts Q1/Q2/Q3 cut-off probabilities.
+            Releasing too early misses late-session track grip. Releasing too late puts the car in
+            dirty air behind slower cool-down traffic. The model removes Q1-to-Q3 survivorship bias
+            with within-driver Huber regression, scores each 4-second garage release slot against
+            rivals on track, and estimates Q1, Q2, and Q3 cut-off odds.
           </p>
         </div>
         <div {...stylex.attrs(s.pillRow)}>
@@ -240,32 +240,32 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
           <>
             <div {...stylex.attrs(s.kpiStrip)}>
               <div {...stylex.attrs(s.kpi)}>
-                <div {...stylex.attrs(s.kpiLbl)}>Optimal Garage Release</div>
+                <div {...stylex.attrs(s.kpiLbl)}>Optimal garage release</div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   +{b().release_window.optimal_release_offset_s}s
                 </div>
               </div>
               <div {...stylex.attrs(s.kpi)}>
-                <div {...stylex.attrs(s.kpiLbl)}>Clean-Air Score</div>
+                <div {...stylex.attrs(s.kpiLbl)}>Clean-air score</div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   {b().release_window.optimal_clean_air_score.toFixed(0)} / 100
                 </div>
               </div>
               <div {...stylex.attrs(s.kpi)}>
-                <div {...stylex.attrs(s.kpiLbl)}>Track Evolution (Huber DS)</div>
+                <div {...stylex.attrs(s.kpiLbl)}>Track evolution slope</div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   {b().track_evolution.slope_s_per_min.toFixed(4)} s/min
                 </div>
               </div>
               <div {...stylex.attrs(s.kpi)}>
-                <div {...stylex.attrs(s.kpiLbl)}>Q3 Holdout RMSE vs Naive</div>
+                <div {...stylex.attrs(s.kpiLbl)}>Q3 holdout RMSE</div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   {b().track_evolution.holdout_q3_rmse_s.toFixed(3)}s vs{" "}
                   {b().track_evolution.naive_zero_evo_q3_rmse_s.toFixed(3)}s
                 </div>
               </div>
               <div {...stylex.attrs(s.kpi)}>
-                <div {...stylex.attrs(s.kpiLbl)}>Cutoffs (Q1 P15 / Q2 P10 / Pole)</div>
+                <div {...stylex.attrs(s.kpiLbl)}>Cut-offs: Q1, Q2, pole</div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   {b().cutoffs.q1_cutoff_p15_s.toFixed(2)} /{" "}
                   {b().cutoffs.q2_cutoff_p10_s.toFixed(2)} / {b().cutoffs.pole_lap_s.toFixed(3)}s
@@ -277,7 +277,7 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
               <section {...stylex.attrs(s.card)}>
                 <div {...stylex.attrs(s.head)}>
                   <h3 {...stylex.attrs(s.title)}>
-                    Clean-Air Garage Release Window (120s Q3 Cluster)
+                    Clean-air garage release window across 120s in Q3
                   </h3>
                   <span
                     style={{
@@ -323,13 +323,13 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
                         color: "#e2e8f0",
                       }}
                     >
-                      Slot +{sl().release_offset_s}s → Min Gap Ahead:{" "}
-                      {sl().min_gap_ahead_s.toFixed(2)}s · Impeding Risk:{" "}
-                      {(sl().impeding_risk * 100).toFixed(1)}% · Dirty-Air Loss: +
-                      {sl().dirty_air_loss_s.toFixed(3)}s · Track Evo:{" "}
+                      Slot +{sl().release_offset_s}s · Min gap ahead:{" "}
+                      {sl().min_gap_ahead_s.toFixed(2)}s · Impeding risk:{" "}
+                      {(sl().impeding_risk * 100).toFixed(1)}% · Dirty-air loss: +
+                      {sl().dirty_air_loss_s.toFixed(3)}s · Track gain:{" "}
                       {sl().track_evo_gain_s.toFixed(3)}s ·{" "}
                       <strong>
-                        Net Δ {sl().net_delta_s >= 0 ? "+" : ""}
+                        Net delta {sl().net_delta_s >= 0 ? "+" : ""}
                         {sl().net_delta_s.toFixed(3)}s
                       </strong>
                     </div>
@@ -338,12 +338,11 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
               </section>
 
               <section {...stylex.attrs(s.card)}>
-                <h3 {...stylex.attrs(s.title)}>Session Track Evolution Curve (Q1 → Q2 → Q3)</h3>
+                <h3 {...stylex.attrs(s.title)}>Session track evolution from Q1 to Q3</h3>
                 <p {...stylex.attrs(s.sub)}>
-                  Full-session rubbering-in gain:{" "}
-                  {b().track_evolution.total_session_gain_s.toFixed(3)}s across{" "}
-                  {b().track_evolution.n_clean_laps} clean push laps (within-driver Huber fixed
-                  effects).
+                  Track grip improves by {b().track_evolution.total_session_gain_s.toFixed(3)}s
+                  across {b().track_evolution.n_clean_laps} clean push laps using within-driver
+                  Huber fixed effects.
                 </p>
                 <svg
                   viewBox="0 0 470 160"
@@ -391,7 +390,7 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
 
             <section {...stylex.attrs(s.card)}>
               <h3 {...stylex.attrs(s.title)}>
-                Q1 / Q2 / Q3 Cut-Off Probabilities &amp; Soft Tyre Allocation ({b().circuit})
+                Q1, Q2, and Q3 cut-off probabilities and Soft tyre usage at {b().circuit}
               </h3>
               <div
                 {...stylex.attrs(s.tableWrap)}

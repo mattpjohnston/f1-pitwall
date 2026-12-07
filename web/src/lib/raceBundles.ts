@@ -1,7 +1,7 @@
 import type {
   BenchmarkManifestBundle,
   CaseStudyAuditBundle,
-  CopilotResponse,
+  LiveStatusResponse,
   QualifyingIntelligenceBundle,
 } from "../types";
 
@@ -46,26 +46,12 @@ export async function probeLiveReplayServer(): Promise<number | null> {
   }
 }
 
-export async function postCopilotQuery(payload: {
-  prompt: string;
-  case_slug: string;
-  quali_slug: string;
-  n_rollouts?: number;
-}): Promise<CopilotResponse | null> {
+export async function fetchLiveStatus(): Promise<LiveStatusResponse | null> {
   if (!isLiveServerPresent()) return null;
   try {
-    const resp = await fetch("/api/copilot/query", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        prompt: payload.prompt,
-        case_slug: payload.case_slug,
-        quali_slug: payload.quali_slug,
-        n_rollouts: payload.n_rollouts ?? 200,
-      }),
-    });
+    const resp = await fetch("/api/live/status");
     if (!resp.ok) return null;
-    return (await resp.json()) as CopilotResponse;
+    return (await resp.json()) as LiveStatusResponse;
   } catch {
     return null;
   }

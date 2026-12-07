@@ -270,8 +270,8 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
             <div>
               <h4 {...stylex.attrs(styles.title)}>Live 20-car Monte Carlo race simulator</h4>
               <p {...stylex.attrs(styles.subtitle)}>
-                Simulates coupled 20-car strategy outcomes starting strictly from the Lap{" "}
-                {grid().decision_lap} race order.
+                Runs 20 coupled cars from the Lap {grid().decision_lap} race order to compare pit
+                laps and tyre compounds.
               </p>
             </div>
             <span id="wasm-latency" {...stylex.attrs(styles.latencyBadge)}>
@@ -315,7 +315,7 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
             </label>
 
             <label {...stylex.attrs(styles.field)}>
-              <span>SC hazard: {scMult().toFixed(2)}x</span>
+              <span>Safety Car hazard: {scMult().toFixed(2)}x</span>
               <input
                 type="range"
                 min="0"
@@ -360,9 +360,9 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
                 value={String(rollouts())}
                 onChange={(e) => setRollouts(Number(e.currentTarget.value))}
               >
-                <option value="200">200 fast</option>
-                <option value="400">400 balanced</option>
-                <option value="1000">1000 full precision</option>
+                <option value="200">200 runs, fast</option>
+                <option value="400">400 runs, balanced</option>
+                <option value="1000">1000 runs, low variance</option>
               </select>
             </label>
           </div>
@@ -375,7 +375,7 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
               onClick={runLiveSweep}
               disabled={running()}
             >
-              {running() ? "Simulating race futures..." : "Run strategy simulation"}
+              {running() ? "Running simulation..." : "Run strategy simulation"}
             </button>
             <Show when={errorMsg()}>
               {(err) => <span {...stylex.attrs(styles.statusText)}>Error: {err()}</span>}
@@ -387,8 +387,8 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
               <div id="wasm-results" {...stylex.attrs(styles.resultsGrid)}>
                 <div {...stylex.attrs(styles.miniCard)}>
                   <strong style={{ "font-size": "13px" }}>
-                    Projected Pit-Window Curve ({curve().driver_code} | Best L
-                    {curve().best_pit_lap ?? "-"}, {curve().best_expected_points.toFixed(2)} E[pts])
+                    Pit-window expected points for {curve().driver_code}: best Lap{" "}
+                    {curve().best_pit_lap ?? "-"} at {curve().best_expected_points.toFixed(2)} pts
                   </strong>
                   <For each={curve().options}>
                     {(opt) => {
@@ -428,7 +428,7 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
                 <Show when={liveJoint().length > 0}>
                   <div {...stylex.attrs(styles.miniCard)}>
                     <strong style={{ "font-size": "13px" }}>
-                      Live Joint 1-Stop vs 2-Stop (FIA 2-compound compliant)
+                      1-stop and 2-stop plans meeting the FIA two-compound rule
                     </strong>
                     <For each={liveJoint().slice(0, 4)}>
                       {(j) => (
