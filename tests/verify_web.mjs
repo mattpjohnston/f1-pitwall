@@ -132,6 +132,11 @@ try {
 
   await page.locator("#strategy-workbench").scrollIntoViewIfNeeded();
   await page.waitForSelector("#tab-undercut-battles", { timeout: 10000 });
+  await page.locator("#strategy-tab-contingency").click();
+  await page.waitForSelector("#tab-contingency-tree", { timeout: 10000 });
+  await page.waitForTimeout(200);
+  await checkNoTechLeaks("Route / Engineer Contingency Tree");
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-14-contingency-tree.png") });
   await page.locator("#strategy-tab-tyres").click();
   await page.waitForSelector("#tab-tyre-matrix", { timeout: 10000 });
   await checkNoTechLeaks("Route / Engineer Tyre Matrix");

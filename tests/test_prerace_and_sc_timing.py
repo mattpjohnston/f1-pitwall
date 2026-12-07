@@ -6,7 +6,7 @@ from pathlib import Path
 
 from litestar.testing import TestClient
 
-from f1_core.models.sc_timing import load_sc_timing_bundle
+from f1_core.models.sc_timing import NeuralHawkesBundle, load_sc_timing_bundle
 from f1_core.server.app import create_app
 
 
@@ -32,6 +32,22 @@ def test_sc_hawkes_restart_clustering_and_bounds() -> None:
 
     wet_l20 = model.forecast(circuit="Sakhir", current_lap=20, total_laps=57, rainfall=1)
     assert wet_l20.prob_any_remaining > clean_l20.prob_any_remaining
+
+    nh = NeuralHawkesBundle.load()
+    if nh is not None:
+        nh_clean = model.forecast(
+            circuit="Sakhir", current_lap=20, total_laps=57, prev_sc_count=0, neural_hawkes=nh
+        )
+        nh_restart = model.forecast(
+            circuit="Sakhir",
+            current_lap=20,
+            total_laps=57,
+            prev_sc_count=1,
+            laps_since_last_sc=1,
+            neural_hawkes=nh,
+        )
+        assert 0.05 <= nh_clean.prob_any_remaining <= 0.95
+        assert nh_restart.prob_next_5_laps > nh_clean.prob_next_5_laps
 
 
 def test_server_prerace_and_sc_forecast_endpoints() -> None:

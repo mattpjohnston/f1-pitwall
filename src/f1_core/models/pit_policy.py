@@ -940,9 +940,16 @@ class PitPolicyBundle:
     pit_cb_logit_scale: float = 1.0
     pit_cb_logit_bias: float = 0.0
     pit_cb_weight: float = 0.0
+    pit_xgb_model: Any | None = None
+    pit_xgb_logit_scale: float = 1.0
+    pit_xgb_logit_bias: float = 0.0
+    pit_xgb_weight: float = 0.0
     compound_cb_model: Any | None = None
     compound_cb_temperature: float = 1.0
     compound_cb_weight: float = 0.0
+    compound_xgb_model: Any | None = None
+    compound_xgb_temperature: float = 1.0
+    compound_xgb_weight: float = 0.0
 
     @classmethod
     def fit(
@@ -951,6 +958,8 @@ class PitPolicyBundle:
         label_weights: dict[str, float] | None = None,
         pit_cb_weight: float = 0.0,
         compound_cb_weight: float = 0.0,
+        pit_xgb_weight: float = 0.0,
+        compound_xgb_weight: float = 0.0,
     ) -> PitPolicyBundle:
         """Fit pit-trigger hazard, next-compound models, and grouped OOF calibrators."""
         row_weights = (
@@ -1081,6 +1090,133 @@ class PitPolicyBundle:
             except ImportError:
                 pass
 
+        pit_xgb: Any | None = None
+        pit_xgb_sc, pit_xgb_bs = 1.0, 0.0
+        comp_xgb: Any | None = None
+        comp_xgb_t = 1.0
+        eff_pit_xgb_w = 0.0
+        eff_cm_xgb_w = 0.0
+        if pit_xgb_weight > 0.0 or compound_xgb_weight > 0.0:
+            try:
+                xgb_sklearn = __import__("xgboost.sklearn", fromlist=["XGBClassifier"])
+                xgb_cls = xgb_sklearn.XGBClassifier
+                gkf_x = GroupKFold(n_splits=min(5, max(2, len({r.race_label for r in train_rows}))))
+                if pit_xgb_weight > 0.0:
+                    x_tr_f = np.vstack([r.full_x for r in train_rows])
+                    y_tr_f = np.array([r.y_pits_next_lap for r in train_rows], dtype=int)
+                    g_tr_f = np.array([r.race_label for r in train_rows])
+                    oof_x = np.full(len(train_rows), float(np.mean(y_tr_f)), dtype=float)
+                    for tr_i, va_i in gkf_x.split(x_tr_f, y_tr_f, g_tr_f):
+                        mx_f = xgb_cls(
+                            max_depth=4,
+                            min_child_weight=20.0,
+                            learning_rate=0.04,
+                            n_estimators=140,
+                            reg_lambda=4.0,
+                            subsample=0.85,
+                            colsample_bytree=0.85,
+                            eval_metric="logloss",
+                            random_state=42,
+                            n_jobs=4,
+                        )
+                        mx_f.fit(
+                            x_tr_f[tr_i],
+                            y_tr_f[tr_i],
+                            sample_weight=row_weights[tr_i] if row_weights is not None else None,
+                        )
+                        oof_x[va_i] = mx_f.predict_proba(x_tr_f[va_i])[:, 1]
+                    p_clip = np.clip(oof_x, 1e-6, 1.0 - 1e-6)
+                    lr = LogisticRegression(C=10.0, max_iter=300)
+                    lr.fit(np.log(p_clip / (1.0 - p_clip)).reshape(-1, 1), y_tr_f)
+                    pit_xgb_sc = float(np.clip(lr.coef_[0, 0], 0.3, 3.0))
+                    pit_xgb_bs = float(np.clip(lr.intercept_[0], -3.0, 3.0))
+                    pit_xgb = xgb_cls(
+                        max_depth=4,
+                        min_child_weight=20.0,
+                        learning_rate=0.04,
+                        n_estimators=140,
+                        reg_lambda=4.0,
+                        subsample=0.85,
+                        colsample_bytree=0.85,
+                        eval_metric="logloss",
+                        random_state=42,
+                        n_jobs=4,
+                    )
+                    pit_xgb.fit(x_tr_f, y_tr_f, sample_weight=row_weights)
+                    eff_pit_xgb_w = float(np.clip(pit_xgb_weight, 0.0, 1.0))
+
+                if compound_xgb_weight > 0.0:
+                    dry_pits = _filter_dry_pit_rows(train_rows)
+                    if len(dry_pits) >= 20:
+                        x_cm = np.vstack([r.compound_x for r in dry_pits])
+                        y_cm = np.array(
+                            [_COMPOUND_TO_IDX[str(r.next_compound)] for r in dry_pits], dtype=int
+                        )
+                        g_cm = np.array([r.race_label for r in dry_pits])
+                        w_cm = (
+                            np.array(
+                                [label_weights.get(r.race_label, 1.0) for r in dry_pits],
+                                dtype=float,
+                            )
+                            if label_weights is not None
+                            else None
+                        )
+                        oof_cm = np.full((len(dry_pits), 3), 1.0 / 3.0, dtype=float)
+                        n_sp_c = min(5, max(2, len({r.race_label for r in dry_pits})))
+                        gkf_c = GroupKFold(n_splits=n_sp_c)
+                        for tr_i, va_i in gkf_c.split(x_cm, y_cm, g_cm):
+                            if np.unique(y_cm[tr_i]).size < 2:
+                                continue
+                            mc_x = xgb_cls(
+                                max_depth=4,
+                                min_child_weight=10.0,
+                                learning_rate=0.04,
+                                n_estimators=120,
+                                reg_lambda=4.0,
+                                subsample=0.85,
+                                colsample_bytree=0.85,
+                                eval_metric="mlogloss",
+                                random_state=42,
+                                n_jobs=4,
+                            )
+                            mc_x.fit(
+                                x_cm[tr_i],
+                                y_cm[tr_i],
+                                sample_weight=w_cm[tr_i] if w_cm is not None else None,
+                            )
+                            raw_va = np.asarray(mc_x.predict_proba(x_cm[va_i]), dtype=float)
+                            oof_cm[va_i] = _align_compound_proba(
+                                raw_va, np.asarray(mc_x.classes_, dtype=int)
+                            )
+                        res_t = minimize_scalar(
+                            lambda t: float(
+                                np.mean(
+                                    multiclass_loss_vectors(
+                                        y_cm, _apply_temperature_scaling(oof_cm, float(t))
+                                    )[0]
+                                )
+                            ),
+                            bounds=(0.3, 3.5),
+                            method="bounded",
+                        )
+                        comp_xgb_t = float(res_t.x) if res_t.success else 1.0
+                        comp_xgb = xgb_cls(
+                            max_depth=4,
+                            min_child_weight=10.0,
+                            learning_rate=0.04,
+                            n_estimators=120,
+                            reg_lambda=4.0,
+                            subsample=0.85,
+                            colsample_bytree=0.85,
+                            eval_metric="mlogloss",
+                            random_state=42,
+                            n_jobs=4,
+                        )
+                        comp_xgb.fit(x_cm, y_cm, sample_weight=w_cm)
+                        eff_cm_xgb_w = float(np.clip(compound_xgb_weight, 0.0, 1.0))
+            except ImportError:
+                pass
+
         return cls(
             pit_baseline=pb0,
             pit_own_model=pm1,
@@ -1099,9 +1235,16 @@ class PitPolicyBundle:
             pit_cb_logit_scale=pit_cb_sc,
             pit_cb_logit_bias=pit_cb_bs,
             pit_cb_weight=eff_pit_w,
+            pit_xgb_model=pit_xgb,
+            pit_xgb_logit_scale=pit_xgb_sc,
+            pit_xgb_logit_bias=pit_xgb_bs,
+            pit_xgb_weight=eff_pit_xgb_w,
             compound_cb_model=comp_cb,
             compound_cb_temperature=comp_cb_t,
             compound_cb_weight=eff_cm_w,
+            compound_xgb_model=comp_xgb,
+            compound_xgb_temperature=comp_xgb_t,
+            compound_xgb_weight=eff_cm_xgb_w,
         )
 
     @classmethod
@@ -1113,6 +1256,8 @@ class PitPolicyBundle:
         data_dir: Path | None = None,
         pit_cb_weight: float = 0.0,
         compound_cb_weight: float = 0.0,
+        pit_xgb_weight: float = 0.0,
+        compound_xgb_weight: float = 0.0,
     ) -> PitPolicyBundle:
         """Build causal dataset from train_races and fit all pit-policy models."""
         train_rows = build_pit_hazard_dataset(train_races, priors, data_dir=data_dir)
@@ -1129,6 +1274,8 @@ class PitPolicyBundle:
             label_weights=label_weights,
             pit_cb_weight=pit_cb_weight,
             compound_cb_weight=compound_cb_weight,
+            pit_xgb_weight=pit_xgb_weight,
+            compound_xgb_weight=compound_xgb_weight,
         )
 
     def predict(
@@ -1144,23 +1291,8 @@ class PitPolicyBundle:
         """
         x_full = features.to_full_array().reshape(1, -1)
         x_comp = features.to_compound_array().reshape(1, -1)
-        # Single-row HGBDT calls pay ~7ms OpenMP barrier spin-up unless limited to 1 thread.
-        with threadpool_limits(limits=1, user_api="openmp"):
-            raw_pit = np.asarray(self.pit_model.predict_proba(x_full)[:, 1], dtype=float)
-            raw_comp = np.asarray(self.compound_model.predict_proba(x_comp), dtype=float)
-
-        pit_prob = float(
-            np.clip(
-                _apply_platt_scaling(raw_pit, self.pit_logit_scale, self.pit_logit_bias)[0],
-                0.0,
-                1.0,
-            )
-        )
-        aligned = _align_compound_proba(
-            raw_comp,
-            np.asarray(self.compound_model.classes_, dtype=int),
-        )
-        calibrated = _apply_temperature_scaling(aligned, self.compound_temperature)[0]
+        pit_prob = float(self.predict_pit_proba_full(x_full)[0])
+        calibrated = self.predict_compound_proba_ml(x_comp)[0]
         probs: dict[str, float] = {
             comp: float(calibrated[idx]) for idx, comp in enumerate(DRY_COMPOUND_CLASSES)
         }
@@ -1195,13 +1327,27 @@ class PitPolicyBundle:
                 raw_probs = np.asarray(self.pit_model.predict_proba(x_full)[:, 1], dtype=float)
         else:
             raw_probs = np.asarray(self.pit_model.predict_proba(x_full)[:, 1], dtype=float)
-        calibrated = _apply_platt_scaling(raw_probs, self.pit_logit_scale, self.pit_logit_bias)
-        if self.pit_cb_model is not None and self.pit_cb_weight > 0.0:
+        cal_hg = _apply_platt_scaling(raw_probs, self.pit_logit_scale, self.pit_logit_bias)
+        w_cb = (
+            float(np.clip(self.pit_cb_weight, 0.0, 1.0)) if self.pit_cb_model is not None else 0.0
+        )
+        w_xgb = (
+            float(np.clip(self.pit_xgb_weight, 0.0, 1.0)) if self.pit_xgb_model is not None else 0.0
+        )
+        w_hg = max(0.0, 1.0 - w_cb - w_xgb)
+        w_sum = max(w_cb + w_xgb + w_hg, 1e-9)
+        acc = w_hg * cal_hg
+        if self.pit_cb_model is not None and w_cb > 0.0:
             raw_cb = np.asarray(self.pit_cb_model.predict_proba(x_full)[:, 1], dtype=float)
             cal_cb = _apply_platt_scaling(raw_cb, self.pit_cb_logit_scale, self.pit_cb_logit_bias)
-            w = float(np.clip(self.pit_cb_weight, 0.0, 1.0))
-            calibrated = w * cal_cb + (1.0 - w) * calibrated
-        return np.asarray(np.clip(calibrated, 0.0, 1.0), dtype=float)
+            acc = acc + w_cb * cal_cb
+        if self.pit_xgb_model is not None and w_xgb > 0.0:
+            raw_xgb = np.asarray(self.pit_xgb_model.predict_proba(x_full)[:, 1], dtype=float)
+            cal_xgb = _apply_platt_scaling(
+                raw_xgb, self.pit_xgb_logit_scale, self.pit_xgb_logit_bias
+            )
+            acc = acc + w_xgb * cal_xgb
+        return np.asarray(np.clip(acc / w_sum, 0.0, 1.0), dtype=float)
 
     def predict_compound_proba_baseline(self, x_comp: np.ndarray) -> np.ndarray:
         raw = np.asarray(
@@ -1218,16 +1364,35 @@ class PitPolicyBundle:
         else:
             raw = np.asarray(self.compound_model.predict_proba(x_comp), dtype=float)
         aligned = _align_compound_proba(raw, np.asarray(self.compound_model.classes_, dtype=int))
-        out = _apply_temperature_scaling(aligned, self.compound_temperature)
-        if self.compound_cb_model is not None and self.compound_cb_weight > 0.0:
+        cal_hg = _apply_temperature_scaling(aligned, self.compound_temperature)
+        w_cb = (
+            float(np.clip(self.compound_cb_weight, 0.0, 1.0))
+            if self.compound_cb_model is not None
+            else 0.0
+        )
+        w_xgb = (
+            float(np.clip(self.compound_xgb_weight, 0.0, 1.0))
+            if self.compound_xgb_model is not None
+            else 0.0
+        )
+        w_hg = max(0.0, 1.0 - w_cb - w_xgb)
+        w_sum = max(w_cb + w_xgb + w_hg, 1e-9)
+        out = w_hg * cal_hg
+        if self.compound_cb_model is not None and w_cb > 0.0:
             raw_cb = np.asarray(self.compound_cb_model.predict_proba(x_comp), dtype=float)
             al_cb = _align_compound_proba(
                 raw_cb, np.asarray(self.compound_cb_model.classes_, dtype=int)
             )
             cal_cb = _apply_temperature_scaling(al_cb, self.compound_cb_temperature)
-            w = float(np.clip(self.compound_cb_weight, 0.0, 1.0))
-            out = w * cal_cb + (1.0 - w) * out
-        return out
+            out = out + w_cb * cal_cb
+        if self.compound_xgb_model is not None and w_xgb > 0.0:
+            raw_xgb = np.asarray(self.compound_xgb_model.predict_proba(x_comp), dtype=float)
+            al_xgb = _align_compound_proba(
+                raw_xgb, np.asarray(self.compound_xgb_model.classes_, dtype=int)
+            )
+            cal_xgb = _apply_temperature_scaling(al_xgb, self.compound_xgb_temperature)
+            out = out + w_xgb * cal_xgb
+        return out / w_sum
 
 
 def _score_binary(y: np.ndarray, p: np.ndarray) -> dict[str, float]:

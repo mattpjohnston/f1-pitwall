@@ -14,7 +14,7 @@ const MODEL_NOTES: Record<string, string> = {
   "ML-1 Pace + ACI":
     "Residual gradient-boosted trees predict the error left by the recursive Kalman filter. Delayed-feedback OnlineACI adjusts the 80% uncertainty band during rain and regulation shifts.",
   "ML-2A Pit Trigger (PM2)":
-    "Out-of-fold calibrated classifier that predicts rival pit probability from tyre age, undercut gaps, teammate stops, and rejoin traffic.",
+    "Out-of-fold Platt-calibrated ensemble (0.65 XGBoost + 0.35 histogram trees) that predicts rival pit probability from tyre age, undercut gaps, teammate stops, and rejoin traffic.",
   "ML-2B Next Compound (CM1)":
     "Temperature-calibrated classifier that predicts a rival's next dry compound under the FIA two-compound rule.",
   "ML-3A Overtake Prob (OM1)":
@@ -33,18 +33,24 @@ const MODEL_NOTES: Record<string, string> = {
     "A 64-32 ReLU neural network had higher MAE than regularized boosted trees in both 2025 and 2026 and did not ship.",
   "ML-8 Safety Car Timing (SC-HAWKES)":
     "Discrete-time self-exciting survival model that forecasts per-lap Safety Car probability, most likely lap, pack compression, and post-restart clustering. Beat constant, circuit-only, and tree baselines across 2018–2024 cross-validation as well as 2025 and 2026.",
+  "Sim20 Calibrated Race Forecast (v4)":
+    "142-race simulator upgraded with causal XGBoost pit triggers, neural Safety Car restart-excitation hazards, calibrated 140-race Pre-Race grid elasticity, and an edge-relational 3-way field stack (physics rollout + pairwise field attention + boosted field ranker). Beat both v3 and track-order baselines across every live race checkpoint in unseen 2025 and 2026.",
+  "ML-7 v4 Sequence Pace (Transformer + GRU)":
+    "8-member sequence ensemble (65% causal Transformer + 35% MultiScaleGRU) trained on 100,301 pre-2025 laps. Lowered 5-lap pace CRPS and MAE cleanly across cross-validation, 2025, and 2026 for live strategy timing.",
+  "Pairwise Field Stacker v4":
+    "Edge-relational 20-car attention network stacked out-of-fold with within-race boosted rankers and calibrated physics rollouts (0.1/0.5/0.4 mid-race, 0.3/0.31/0.39 Pre-Race), cutting live win log-loss across 20% to 75% race distance in both unseen seasons.",
+  "NeuralHawkesV2 Coupled SC Timing":
+    "Strictly causal (prior-lap only) neural Safety Car hazard model coupled directly into full-GP restart clustering and wet/dry dynamics. Beat the parametric survival model on cross-validation, 2025, and 2026.",
+  "NeuralHawkesV3 Cosine-LR":
+    "Honest negative finding: a cosine-scheduled neural Hawkes variant worsened pre-2025 cross-validation log-loss (0.08918 vs 0.08756) and both holdouts, so NeuralHawkesV2 stayed in production.",
+  "M1 Tyre Wear Prior Slope Clamp":
+    "Honest negative finding: clamping live stint tyre-wear slopes near circuit priors worsened 2024 out-of-fold win log-loss (1.2482 and 1.2367 vs 1.2333), so unclamped hierarchical estimation remained in production.",
+  "ML-7 Direct Full-GP Rollout Blend":
+    "Honest negative finding: injecting sequence-model deltas directly into long-horizon full-GP rollouts raised out-of-fold win log-loss (1.2006–1.3611 vs 1.1883 baseline), so Pre-2025 calibration locked direct rollout blend at 0.00 while using ML-7 v4 for tactical stint pace.",
   "Sim20 Calibrated Race Forecast (v3)":
-    "Expanded 142-race simulator calibrated strictly out-of-fold on pre-2025 seasons, adding circuit overtaking elasticity, 3-state wet/dry track transitions, circuit tyre wear limits, and a 5-seed multi-car attention refiner. Beat both the previous v2 release and track-order baselines across every unseen 2025 and 2026 checkpoint.",
-  "ML-7 v3 Sequence Pace (MultiScaleGRU)":
-    "Multi-horizon convolutional and recurrent stint-sequence model trained on 100,301 pre-2025 laps. Lowered 5-lap pace error over the Kalman filter across CV, 2025, and 2026 for live strategy timing, while pre-2025 OOF checks kept long-horizon full-GP simulation purely on the Kalman car-pace state.",
-  "Multi-Car SetTransformerV2 Blend":
-    "Permutation-invariant 20-car attention refiner trained on 1,136 simulated race snapshots and blended 50/50 with the physics rollout. Cut win log-loss by ~0.20 and improved podium Brier and Top-1 accuracy across both unseen 2025 and 2026 seasons.",
-  "NeuralHawkesV2 SC Timing":
-    "Causal recurrent residual over the Safety Car Hawkes timing model trained across 142 pre-2025 races using strictly prior-lap features (<= lap - 1). Beat the parametric survival model on CV, 2025, and 2026 holdouts.",
+    "Previous 142-race release retained in archive logs for direct v4 before/after holdout comparison.",
   "Pre-Race Trailing Form ELO":
-    "Honest negative finding: adding trailing 150-day pre-race driver and constructor grid-gain offsets improved pre-2025 CV slightly but degraded Lap-0 win log-loss in both unseen 2025 and the 2026 regulation reset. Kept disabled (0.0 weight) in production in favor of weekend Qualifying, FP2, and circuit retention priors.",
-  "Sim20 Calibrated Race Forecast (v2)":
-    "Previous 46-race Monte Carlo release retained in archive logs for direct v3 before/after comparison.",
+    "Honest negative finding: adding trailing 150-day pre-race driver and constructor grid-gain offsets degraded Lap-0 win log-loss in both unseen 2025 and the 2026 regulation reset. Kept disabled (0.0 weight) in production in favor of weekend Qualifying, FP2, and circuit retention priors.",
 };
 
 const s = stylex.create({
@@ -235,7 +241,7 @@ function BenchmarksPage() {
               ? manifest()!.n_races_train +
                 manifest()!.n_races_2025 +
                 manifest()!.n_races_2026
-              : 92}{" "}
+              : 188}{" "}
             Grand Prix
           </h1>
           <p {...stylex.attrs(s.lead)}>

@@ -31,6 +31,7 @@ from f1_core.models.live_registry import fit_expanded_v3_bundles
 from f1_core.models.ml7_pace import DEFAULT_WEIGHTS_PATH as DEFAULT_ML7_PATH
 from f1_core.models.ml7_pace import ML7PaceBundle
 from f1_core.models.neural_research_v2 import DEFAULT_SET_WEIGHTS
+from f1_core.models.neural_research_v4 import DEFAULT_MID_WEIGHTS
 from f1_core.models.pace_bayes import PriorParams
 from f1_core.models.practice import PracticeIntelligenceBundle
 from f1_core.models.prerace_priors import (
@@ -106,6 +107,66 @@ def fit_historical_grid_matrix(
         [round(float(np.clip(v, 0.02, 0.99)), 5) for v in pts_s],
         [round(float(v), 3) for v in exp_s],
     )
+
+
+def fit_prerace_calibration_from_140_oof(
+    npz_path: Path,
+    hw_p: list[float],
+    hp_p: list[float],
+    hk_p: list[float],
+) -> tuple[float, float, float, float, float]:
+    """Fit Pre-Race post-rollout calibration strictly across all 140 <=2024 OOF races."""
+    with np.load(npz_path) as d:
+        m0 = d["split"] == 0
+        sim0 = d["sim"][m0]
+        yw0 = d["yw"][m0]
+        yp0 = d["yp"][m0]
+        yt0 = d["yt"][m0]
+        mk0 = d["mk"][m0]
+
+    hw_arr = np.asarray(hw_p, dtype=float)
+    hp_arr = np.asarray(hp_p, dtype=float)
+    hk_arr = np.asarray(hk_p, dtype=float)
+
+    def _obj(v: np.ndarray) -> float:
+        hb, wt, we, pt, kt = [float(x) for x in v]
+        lls: list[float] = []
+        pbs: list[float] = []
+        kbs: list[float] = []
+        for i in range(sim0.shape[0]):
+            mm = mk0[i] > 0.5
+            n_c = int(np.sum(mm))
+            if n_c == 0:
+                continue
+            g_idx = [min(k, 19) for k in range(n_c)]
+            pw = apply_win_calibration(sim0[i, mm, 0], temp=wt, smooth_eps=we)
+            pp = apply_binary_temp(sim0[i, mm, 1], temp=pt)
+            pt_v = apply_binary_temp(sim0[i, mm, 2], temp=kt)
+            hwi = hw_arr[g_idx]
+            hwi = hwi / max(float(np.sum(hwi)), 1e-8)
+            pw_m = (1.0 - hb) * pw + hb * hwi
+            pw_m = pw_m / max(float(np.sum(pw_m)), 1e-12)
+            pp_m = (1.0 - hb) * pp + hb * hp_arr[g_idx]
+            pt_m = (1.0 - hb) * pt_v + hb * hk_arr[g_idx]
+            if float(np.sum(yw0[i, mm])) > 0.5:
+                lls.append(float(-math.log(max(float(pw_m[int(np.argmax(yw0[i, mm]))]), 1e-6))))
+            pbs.extend(((pp_m - yp0[i, mm]) ** 2).tolist())
+            kbs.extend(((pt_m - yt0[i, mm]) ** 2).tolist())
+        return float(np.mean(lls)) + 4.0 * float(np.mean(pbs)) + 1.0 * float(np.mean(kbs))
+
+    res = minimize(
+        _obj,
+        np.array([0.45, 0.90, 0.015, 1.0, 1.0]),
+        method="Powell",
+        bounds=[(0.0, 0.80), (0.65, 2.2), (0.005, 0.05), (0.65, 2.2), (0.65, 2.2)],
+    )
+    hb, wt, we, pt, kt = [float(x) for x in res.x]
+    print(
+        f"140-race <=2024 OOF PreRace cal -> score={float(res.fun):.5f} "
+        f"params={[round(x, 4) for x in (hb, wt, we, pt, kt)]}",
+        flush=True,
+    )
+    return hb, wt, we, pt, kt
 
 
 def _fit_calibrate_fold_worker(
@@ -184,6 +245,7 @@ def run_oof_calibration(
                 sc_hazard=mb.sc_hazard,
                 sc_timing=mb.sc_timing,
                 dnf_hazard=mb.dnf_hazard,
+                neural_hawkes=mb.neural_hawkes,
                 sim_cal=best_phys,
             )
         )
@@ -239,6 +301,7 @@ def run_oof_calibration(
                         dnf_hazard=mb.dnf_hazard,
                         ml7_pace=ml7_bundle,
                         ml7_pace_blend=ml7_b_cand,
+                        neural_hawkes=mb.neural_hawkes,
                     )
                 except ValueError:
                     continue
@@ -327,132 +390,84 @@ def run_oof_calibration(
 
     # 3. Pre-Race (Lap 0) calibration strictly on <=2024 using 2018-2024 Grid->Finish matrix
     hw_p, hp_p, hk_p, he_p = fit_historical_grid_matrix()
-    pre_inputs: list[
-        tuple[
-            int,
-            str,
-            int,
-            PracticeIntelligenceBundle,
-            QualifyingIntelligenceBundle | None,
-            SimInitialGrid,
-            SimModelBundle,
-            int,
-            dict[int, int],
-        ]
-    ] = []
-    for race in tr_races:
-        f_id = fold_by_sk[race.spec.session_key]
-        pr = fold_priors[f_id]
-        mb = fold_models[f_id]
-        if mb.overtake is None or mb.sc_timing is None:
-            continue
-        act_ord = extract_actual_finish_order(race, data_dir)
-        if len(act_ord) < 6:
-            continue
-        try:
-            practice, quali, _ = load_practice_and_quali_for_race(race, data_dir)
-            circ_pr, rain0 = _build_zero_leakage_circuit_priors(
-                race,
-                pr,
-                data_dir,
-                mb.overtake,
-                mb.sc_timing,
-            )
-        except (FileNotFoundError, ValueError):
-            continue
-        pre_inputs.append(
-            (
-                f_id,
-                race.spec.date[:10],
-                race.spec.session_key,
-                practice,
-                quali,
-                circ_pr,
-                mb,
-                rain0,
-                act_ord,
-            )
+    pre_npz = out_path.parent / "neural_v4_prerace_datasets.npz"
+    if pre_npz.is_file():
+        pre_hb, pre_wt, pre_we, pre_pt, pre_kt = fit_prerace_calibration_from_140_oof(
+            pre_npz, hw_p, hp_p, hk_p
         )
-
-    best_pre_score = float("inf")
-    best_pre_params = (0.85, 0.25, 0.35, 1.0, 0.015, 1.05, 1.15)
-    hw_arr = np.array(hw_p, dtype=float)
-    hp_arr = np.array(hp_p, dtype=float)
-    hk_arr = np.array(hk_p, dtype=float)
-    pre_bounds = [
-        (0.0, 0.70),
-        (0.45, 2.2),
-        (0.002, 0.05),
-        (0.55, 2.2),
-        (0.55, 2.2),
-    ]
-
-    for q_el_c in (0.55, 0.68, 0.85, 0.95, 1.05):
-        for elo_w_c in (0.0, 0.25, 0.50):
-            cal_tmp = SimCalibrationParams(
-                alpha_std_scale=best_phys.alpha_std_scale,
-                lap_noise_scale=best_phys.lap_noise_scale,
-                dnf_rate_scale=best_phys.dnf_rate_scale,
-                prerace_quali_elasticity=q_el_c,
-                prerace_elo_weight=elo_w_c,
-                prerace_use_circuit_ret=True,
+        best_pre_params = (0.95, 0.0, pre_hb, pre_wt, pre_we, pre_pt, pre_kt)
+    else:
+        pre_inputs: list[
+            tuple[
+                int,
+                str,
+                int,
+                PracticeIntelligenceBundle,
+                QualifyingIntelligenceBundle | None,
+                SimInitialGrid,
+                SimModelBundle,
+                int,
+                dict[int, int],
+            ]
+        ] = []
+        for race in tr_races:
+            f_id = fold_by_sk[race.spec.session_key]
+            pr = fold_priors[f_id]
+            mb = fold_models[f_id]
+            if mb.overtake is None or mb.sc_timing is None:
+                continue
+            act_ord = extract_actual_finish_order(race, data_dir)
+            if len(act_ord) < 6:
+                continue
+            try:
+                practice, quali, _ = load_practice_and_quali_for_race(race, data_dir)
+                circ_pr, rain0 = _build_zero_leakage_circuit_priors(
+                    race,
+                    pr,
+                    data_dir,
+                    mb.overtake,
+                    mb.sc_timing,
+                )
+            except (FileNotFoundError, ValueError):
+                continue
+            pre_inputs.append(
+                (
+                    f_id,
+                    race.spec.date[:10],
+                    race.spec.session_key,
+                    practice,
+                    quali,
+                    circ_pr,
+                    mb,
+                    rain0,
+                    act_ord,
+                )
             )
-            cached_pre: list[
-                tuple[
-                    np.ndarray,
-                    np.ndarray,
-                    np.ndarray,
-                    list[int],
-                    np.ndarray,
-                    np.ndarray,
-                    np.ndarray,
-                ]
-            ] = []
-            for fid, d_str, sk, prac, quali, circ_pr, mb, rain0, act_ord in pre_inputs:
-                if mb.sc_timing is None:
-                    continue
-                f_snap = form_snapshots.get((d_str, sk)) if elo_w_c > 0.0 else None
-                pre_b = simulate_prerace_full_gp(
-                    practice=prac,
-                    qualifying=quali,
-                    circuit_priors=circ_pr,
-                    sc_timing=mb.sc_timing,
-                    rainfall=rain0,
-                    n_rollouts=300,
-                    seed=42,
-                    dnf_hazard=mb.dnf_hazard,
-                    sim_cal=cal_tmp,
-                    circuit_prerace_priors=circuit_pre_priors,
-                    form_snapshot=f_snap,
-                    models_json_override=fold_js_phys[fid],
-                )
-                raw_pw = np.array([df.prob_win for df in pre_b.driver_forecasts], dtype=float)
-                raw_pp = np.array([df.prob_podium for df in pre_b.driver_forecasts], dtype=float)
-                raw_pk = np.array([df.prob_points for df in pre_b.driver_forecasts], dtype=float)
-                g_idx = [min(max(df.grid_position - 1, 0), 19) for df in pre_b.driver_forecasts]
-                yw = np.array(
-                    [
-                        1.0 if act_ord.get(df.driver_number, 25) == 1 else 0.0
-                        for df in pre_b.driver_forecasts
-                    ]
-                )
-                yp = np.array(
-                    [
-                        1.0 if act_ord.get(df.driver_number, 25) <= 3 else 0.0
-                        for df in pre_b.driver_forecasts
-                    ]
-                )
-                yk = np.array(
-                    [
-                        1.0 if act_ord.get(df.driver_number, 25) <= 10 else 0.0
-                        for df in pre_b.driver_forecasts
-                    ]
-                )
-                cached_pre.append((raw_pw, raw_pp, raw_pk, g_idx, yw, yp, yk))
 
-            def _pre_inner_obj(
-                v: np.ndarray,
-                items: list[
+        best_pre_score = float("inf")
+        best_pre_params = (0.68, 0.0, 0.35, 1.0, 0.015, 1.05, 1.15)
+        hw_arr = np.array(hw_p, dtype=float)
+        hp_arr = np.array(hp_p, dtype=float)
+        hk_arr = np.array(hk_p, dtype=float)
+        pre_bounds = [
+            (0.0, 0.70),
+            (0.65, 2.2),
+            (0.005, 0.05),
+            (0.65, 2.2),
+            (0.65, 2.2),
+        ]
+
+        for q_el_c in (0.55, 0.68, 0.85):
+            for elo_w_c in (0.0, 0.25):
+                cal_tmp = SimCalibrationParams(
+                    alpha_std_scale=best_phys.alpha_std_scale,
+                    lap_noise_scale=best_phys.lap_noise_scale,
+                    dnf_rate_scale=best_phys.dnf_rate_scale,
+                    prerace_quali_elasticity=q_el_c,
+                    prerace_elo_weight=elo_w_c,
+                    prerace_use_circuit_ret=True,
+                )
+                cached_pre: list[
                     tuple[
                         np.ndarray,
                         np.ndarray,
@@ -462,54 +477,119 @@ def run_oof_calibration(
                         np.ndarray,
                         np.ndarray,
                     ]
-                ] = cached_pre,
-            ) -> float:
-                hb_c, wt_c, we_c, pt_c, kt_c = [float(x) for x in v]
-                lls: list[float] = []
-                pbs: list[float] = []
-                kbs: list[float] = []
-                for raw_pw, raw_pp, raw_pk, g_idx, yw, yp, yk in items:
-                    pw = apply_win_calibration(raw_pw, temp=wt_c, smooth_eps=we_c)
-                    pp = apply_binary_temp(raw_pp, temp=pt_c)
-                    pk = apply_binary_temp(raw_pk, temp=kt_c)
-                    hw = hw_arr[g_idx]
-                    hw = hw / max(float(np.sum(hw)), 1e-8)
-                    hp = hp_arr[g_idx]
-                    hk = hk_arr[g_idx]
-                    pw_mix = (1.0 - hb_c) * pw + hb_c * hw
-                    pw_mix = pw_mix / max(float(np.sum(pw_mix)), 1e-12)
-                    pp_mix = (1.0 - hb_c) * pp + hb_c * hp
-                    pk_mix = (1.0 - hb_c) * pk + hb_c * hk
-                    if np.sum(yw) == 1.0:
-                        lls.append(float(-math.log(max(float(pw_mix[int(np.argmax(yw))]), 1e-6))))
-                    pbs.extend(((pp_mix - yp) ** 2).tolist())
-                    kbs.extend(((pk_mix - yk) ** 2).tolist())
-                return float(np.mean(lls)) + 4.0 * float(np.mean(pbs)) + 1.0 * float(np.mean(kbs))
+                ] = []
+                for fid, d_str, sk, prac, quali, circ_pr, mb, rain0, act_ord in pre_inputs:
+                    if mb.sc_timing is None:
+                        continue
+                    f_snap = form_snapshots.get((d_str, sk)) if elo_w_c > 0.0 else None
+                    pre_b = simulate_prerace_full_gp(
+                        practice=prac,
+                        qualifying=quali,
+                        circuit_priors=circ_pr,
+                        sc_timing=mb.sc_timing,
+                        rainfall=rain0,
+                        n_rollouts=300,
+                        seed=42,
+                        dnf_hazard=mb.dnf_hazard,
+                        sim_cal=cal_tmp,
+                        circuit_prerace_priors=circuit_pre_priors,
+                        form_snapshot=f_snap,
+                        models_json_override=fold_js_phys[fid],
+                        neural_hawkes=mb.neural_hawkes,
+                        include_pole_strategies=False,
+                    )
+                    raw_pw = np.array([df.prob_win for df in pre_b.driver_forecasts], dtype=float)
+                    raw_pp = np.array(
+                        [df.prob_podium for df in pre_b.driver_forecasts], dtype=float
+                    )
+                    raw_pk = np.array(
+                        [df.prob_points for df in pre_b.driver_forecasts], dtype=float
+                    )
+                    g_idx = [min(max(df.grid_position - 1, 0), 19) for df in pre_b.driver_forecasts]
+                    yw = np.array(
+                        [
+                            1.0 if act_ord.get(df.driver_number, 25) == 1 else 0.0
+                            for df in pre_b.driver_forecasts
+                        ]
+                    )
+                    yp = np.array(
+                        [
+                            1.0 if act_ord.get(df.driver_number, 25) <= 3 else 0.0
+                            for df in pre_b.driver_forecasts
+                        ]
+                    )
+                    yk = np.array(
+                        [
+                            1.0 if act_ord.get(df.driver_number, 25) <= 10 else 0.0
+                            for df in pre_b.driver_forecasts
+                        ]
+                    )
+                    cached_pre.append((raw_pw, raw_pp, raw_pk, g_idx, yw, yp, yk))
 
-            res_inner = minimize(
-                _pre_inner_obj,
-                np.array([0.30, 1.0, 0.015, 1.05, 1.15]),
-                method="Powell",
-                bounds=pre_bounds,
-            )
-            score_val = float(res_inner.fun)
-            print(
-                f"Step 3 OOF PreRace q_el={q_el_c:.2f} elo_w={elo_w_c:.2f} "
-                f"-> score={score_val:.4f} params={res_inner.x.round(4).tolist()}",
-                flush=True,
-            )
-            if score_val < best_pre_score:
-                best_pre_score = score_val
-                iv = res_inner.x
-                best_pre_params = (
-                    q_el_c,
-                    elo_w_c,
-                    float(iv[0]),
-                    float(iv[1]),
-                    float(iv[2]),
-                    float(iv[3]),
-                    float(iv[4]),
+                def _pre_inner_obj(
+                    v: np.ndarray,
+                    items: list[
+                        tuple[
+                            np.ndarray,
+                            np.ndarray,
+                            np.ndarray,
+                            list[int],
+                            np.ndarray,
+                            np.ndarray,
+                            np.ndarray,
+                        ]
+                    ] = cached_pre,
+                ) -> float:
+                    hb_c, wt_c, we_c, pt_c, kt_c = [float(x) for x in v]
+                    lls: list[float] = []
+                    pbs: list[float] = []
+                    kbs: list[float] = []
+                    for raw_pw, raw_pp, raw_pk, g_idx, yw, yp, yk in items:
+                        pw = apply_win_calibration(raw_pw, temp=wt_c, smooth_eps=we_c)
+                        pp = apply_binary_temp(raw_pp, temp=pt_c)
+                        pk = apply_binary_temp(raw_pk, temp=kt_c)
+                        hw = hw_arr[g_idx]
+                        hw = hw / max(float(np.sum(hw)), 1e-8)
+                        hp = hp_arr[g_idx]
+                        hk = hk_arr[g_idx]
+                        pw_mix = (1.0 - hb_c) * pw + hb_c * hw
+                        pw_mix = pw_mix / max(float(np.sum(pw_mix)), 1e-12)
+                        pp_mix = (1.0 - hb_c) * pp + hb_c * hp
+                        pk_mix = (1.0 - hb_c) * pk + hb_c * hk
+                        if np.sum(yw) == 1.0:
+                            lls.append(
+                                float(-math.log(max(float(pw_mix[int(np.argmax(yw))]), 1e-6)))
+                            )
+                        pbs.extend(((pp_mix - yp) ** 2).tolist())
+                        kbs.extend(((pk_mix - yk) ** 2).tolist())
+                    return (
+                        float(np.mean(lls)) + 4.0 * float(np.mean(pbs)) + 1.0 * float(np.mean(kbs))
+                    )
+
+                res_inner = minimize(
+                    _pre_inner_obj,
+                    np.array([0.30, 1.0, 0.015, 1.05, 1.15]),
+                    method="Powell",
+                    bounds=pre_bounds,
                 )
+                score_val = float(res_inner.fun)
+                print(
+                    f"Step 3 OOF PreRace q_el={q_el_c:.2f} elo_w={elo_w_c:.2f} "
+                    f"-> score={score_val:.4f} params={res_inner.x.round(4).tolist()}",
+                    flush=True,
+                )
+                if score_val < best_pre_score:
+                    best_pre_score = score_val
+                    iv = res_inner.x
+                    best_pre_params = (
+                        q_el_c,
+                        elo_w_c,
+                        float(iv[0]),
+                        float(iv[1]),
+                        float(iv[2]),
+                        float(iv[3]),
+                        float(iv[4]),
+                    )
 
     pre_q_el, pre_ew, pre_hb, pre_wt, pre_we, pre_pt, pre_kt = best_pre_params
 
@@ -530,7 +610,9 @@ def run_oof_calibration(
         live_trackpos_blend=round(float(pcv[4]), 4),
         live_trackpos_tau=round(float(pcv[5]), 3),
         ml7_pace_blend=round(float(best_ml7_blend), 3),
-        set_transformer_blend=0.50 if DEFAULT_SET_WEIGHTS.is_file() else 0.0,
+        set_transformer_blend=(
+            0.50 if (DEFAULT_MID_WEIGHTS.is_file() or DEFAULT_SET_WEIGHTS.is_file()) else 0.0
+        ),
         prerace_elo_weight=round(float(pre_ew), 3),
         prerace_use_circuit_ret=True,
         prerace_win_temp=round(pre_wt, 4),
@@ -552,7 +634,33 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="End-to-end Sim20 calibration on <=2024 OOF.")
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_CAL)
+    parser.add_argument("--update-prerace-only", action="store_true")
     args = parser.parse_args(argv)
+    if args.update_prerace_only and args.out.is_file():
+        cal = SimCalibrationParams.model_validate_json(args.out.read_text(encoding="utf-8"))
+        hw_p, hp_p, hk_p, he_p = fit_historical_grid_matrix()
+        pre_npz = args.out.parent / "neural_v4_prerace_datasets.npz"
+        pre_hb, pre_wt, pre_we, pre_pt, pre_kt = fit_prerace_calibration_from_140_oof(
+            pre_npz, hw_p, hp_p, hk_p
+        )
+        updated = cal.model_copy(
+            update={
+                "prerace_quali_elasticity": 0.95,
+                "prerace_elo_weight": 0.0,
+                "prerace_hist_blend": round(pre_hb, 4),
+                "prerace_win_temp": round(pre_wt, 4),
+                "prerace_win_eps": round(pre_we, 5),
+                "prerace_pod_temp": round(pre_pt, 4),
+                "prerace_pts_temp": round(pre_kt, 4),
+                "hist_grid_win_prior": hw_p,
+                "hist_grid_pod_prior": hp_p,
+                "hist_grid_pts_prior": hk_p,
+                "hist_grid_exp_pos": he_p,
+            }
+        )
+        args.out.write_text(updated.model_dump_json(indent=2), encoding="utf-8")
+        print(f"Updated Pre-Race calibration in {args.out}", flush=True)
+        return 0
     run_oof_calibration(data_dir=args.data_dir, out_path=args.out)
     return 0
 

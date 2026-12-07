@@ -17,9 +17,13 @@ import math
 import statistics
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:
+    from f1_core.models.neural_research_v4 import PairwiseSetTransformerBundle
 
 from f1_core.models.dnf_hazard import DNFHazardModelBundle, _canonical_team
 from f1_core.models.pit_policy import DryCompound
@@ -31,6 +35,7 @@ from f1_core.models.practice import (
 from f1_core.models.prerace_priors import CausalFormSnapshot, CircuitPreRacePriors
 from f1_core.models.qualifying import QualifyingIntelligenceBundle
 from f1_core.models.sc_timing import (
+    NeuralHawkesBundle,
     SafetyCarForecast,
     SCTimingModelBundle,
     load_sc_timing_bundle,
@@ -97,6 +102,7 @@ def build_prerace_grid(
     use_circuit_retention: bool = True,
     form_snapshot: CausalFormSnapshot | None = None,
     form_weight: float = 0.0,
+    neural_hawkes: NeuralHawkesBundle | None = None,
 ) -> tuple[SimInitialGrid, str, dict[int, float | None]]:
     """Build a strictly causal Lap-0 starting grid from Practice 2 and Qualifying only."""
     fp2_by_drv = {row.driver_number: row for row in practice.standings}
@@ -247,6 +253,20 @@ def build_prerace_grid(
         )
 
     sc_rate = sc_timing.circuit_sc_rates.get(practice.circuit, sc_timing.global_lap_rate)
+    nh_bundle = neural_hawkes if neural_hawkes is not None else NeuralHawkesBundle.load()
+    nh_hazards = (
+        nh_bundle.forecast_future_hazards(
+            sc_timing,
+            circuit=practice.circuit,
+            current_lap=0,
+            total_laps=circuit_priors.total_laps,
+            rainfall=1 if rainfall > 0 else 0,
+            prev_sc_count=0,
+            laps_since_last_sc=None,
+        )
+        if nh_bundle is not None
+        else []
+    )
     prerace_grid = circuit_priors.model_copy(
         update={
             "decision_lap": 1,
@@ -255,6 +275,7 @@ def build_prerace_grid(
             "laps_since_neutralized": 12,
             "circuit_sc_rate": round(sc_rate, 5),
             "sc_base_per_lap": round(sc_rate, 5),
+            "neural_sc_lap_hazards": nh_hazards,
             "cars": cars,
         }
     )
@@ -276,10 +297,15 @@ def simulate_prerace_full_gp(
     circuit_prerace_priors: CircuitPreRacePriors | None = None,
     form_snapshot: CausalFormSnapshot | None = None,
     models_json_override: str | None = None,
+    neural_hawkes: NeuralHawkesBundle | None = None,
+    prerace_set_v4: PairwiseSetTransformerBundle | None = None,
+    race_dir: Path | None = None,
+    include_pole_strategies: bool = True,
 ) -> PreRaceSimulationBundle:
     """Run a coupled 20-car Lap 1..Finish pre-race simulation with conserved finish odds."""
     t0 = time.perf_counter()
     cal = sim_cal if sim_cal is not None else SimCalibrationParams()
+    nh_bundle = neural_hawkes if neural_hawkes is not None else NeuralHawkesBundle.load()
     grid, source_label, raw_fp2_lr_map = build_prerace_grid(
         practice=practice,
         qualifying=qualifying,
@@ -292,6 +318,7 @@ def simulate_prerace_full_gp(
         use_circuit_retention=cal.prerace_use_circuit_ret,
         form_snapshot=form_snapshot,
         form_weight=cal.prerace_elo_weight,
+        neural_hawkes=nh_bundle,
     )
     sc_forecast = sc_timing.forecast(
         circuit=grid.circuit,
@@ -300,6 +327,7 @@ def simulate_prerace_full_gp(
         rainfall=rainfall,
         prev_sc_count=0,
         laps_since_last_sc=None,
+        neural_hawkes=nh_bundle,
     )
     total_laps = grid.total_laps
     if models_json_override is not None and is_rust_available():
@@ -337,27 +365,28 @@ def simulate_prerace_full_gp(
         forecasts.sort(key=lambda f: f.expected_finish_pos)
         pole_car = grid.cars[0]
         pole_strategies: list[JointStrategyOption] = []
-        s1_laps = [
-            max(10, int(total_laps * 0.25)),
-            max(14, int(total_laps * 0.33)),
-            max(18, int(total_laps * 0.42)),
-        ]
-        s2_laps = [max(28, int(total_laps * 0.60)), max(34, int(total_laps * 0.70))]
-        pole_strategies = sweep_joint_rust(
-            grid,
-            pole_car.driver_number,
-            stop1_laps=s1_laps,
-            stop1_compounds=["HARD", "MEDIUM"],
-            stop2_laps=s2_laps,
-            stop2_compounds=["MEDIUM", "HARD"],
-            models_json_override=models_json_override,
-            n_rollouts=180,
-            seed=seed,
-            top_k=6,
-            perturbation=SimPerturbation(),
-        )
+        if include_pole_strategies:
+            s1_laps = [
+                max(10, int(total_laps * 0.25)),
+                max(14, int(total_laps * 0.33)),
+                max(18, int(total_laps * 0.42)),
+            ]
+            s2_laps = [max(28, int(total_laps * 0.60)), max(34, int(total_laps * 0.70))]
+            pole_strategies = sweep_joint_rust(
+                grid,
+                pole_car.driver_number,
+                stop1_laps=s1_laps,
+                stop1_compounds=["HARD", "MEDIUM"],
+                stop2_laps=s2_laps,
+                stop2_compounds=["MEDIUM", "HARD"],
+                models_json_override=models_json_override,
+                n_rollouts=180,
+                seed=seed,
+                top_k=6,
+                perturbation=SimPerturbation(),
+            )
         dt_ms = (time.perf_counter() - t0) * 1000.0
-        return PreRaceSimulationBundle(
+        bundle = PreRaceSimulationBundle(
             slug=practice.slug,
             year=practice.year,
             circuit=practice.circuit,
@@ -371,6 +400,17 @@ def simulate_prerace_full_gp(
             pole_strategies=pole_strategies,
             prerace_grid=grid,
         )
+        if prerace_set_v4 is not None:
+            bundle = prerace_set_v4.refine_prerace_bundle(
+                bundle,
+                practice=practice,
+                qualifying=qualifying,
+                sc_timing=sc_timing,
+                race_dir=race_dir,
+                neural_hawkes=nh_bundle,
+                circuit_prerace_priors=circuit_prerace_priors,
+            )
+        return bundle
 
     n_cars = len(grid.cars)
     total_laps = grid.total_laps
@@ -606,7 +646,7 @@ def simulate_prerace_full_gp(
     # Compute top 1-stop vs 2-stop starting strategies for the pole sitter via Rust engine
     pole_car = grid.cars[0]
     pole_strategies: list[JointStrategyOption] = []
-    if is_rust_available():
+    if include_pole_strategies and is_rust_available():
         s1_laps = [
             max(10, int(total_laps * 0.25)),
             max(14, int(total_laps * 0.33)),
@@ -627,7 +667,7 @@ def simulate_prerace_full_gp(
         )
 
     dt_ms = (time.perf_counter() - t0) * 1000.0
-    return PreRaceSimulationBundle(
+    bundle = PreRaceSimulationBundle(
         slug=practice.slug,
         year=practice.year,
         circuit=practice.circuit,
@@ -641,6 +681,17 @@ def simulate_prerace_full_gp(
         pole_strategies=pole_strategies,
         prerace_grid=grid,
     )
+    if prerace_set_v4 is not None:
+        bundle = prerace_set_v4.refine_prerace_bundle(
+            bundle,
+            practice=practice,
+            qualifying=qualifying,
+            sc_timing=sc_timing,
+            race_dir=race_dir,
+            neural_hawkes=nh_bundle,
+            circuit_prerace_priors=circuit_prerace_priors,
+        )
+    return bundle
 
 
 def export_all_prerace_bundles(
@@ -651,6 +702,8 @@ def export_all_prerace_bundles(
     circuit_prerace_priors: CircuitPreRacePriors | None = None,
     dnf_hazard: DNFHazardModelBundle | None = None,
     models_json_override: str | None = None,
+    neural_hawkes: NeuralHawkesBundle | None = None,
+    prerace_set_v4: PairwiseSetTransformerBundle | None = None,
 ) -> list[Path]:
     sc_timing = load_sc_timing_bundle(bundles_dir / "sc_timing_model.json")
     written: list[Path] = []
@@ -677,6 +730,8 @@ def export_all_prerace_bundles(
             sim_cal=sim_cal,
             circuit_prerace_priors=circuit_prerace_priors,
             models_json_override=models_json_override,
+            neural_hawkes=neural_hawkes,
+            prerace_set_v4=prerace_set_v4,
         )
         dest = bundles_dir / f"prerace_{slug}.json"
         dest.write_text(

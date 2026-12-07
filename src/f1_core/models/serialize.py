@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import tempfile
 from pathlib import Path
 from typing import Any, Protocol
@@ -46,6 +47,62 @@ def _export_hgbdt_classifier(model: HistGradientBoostingClassifier) -> dict[str,
         "baseline": [float(v) for v in baseline],
         "classes": [int(c) for c in model.classes_],
         "iterations": iterations,
+    }
+
+
+def _export_xgb_tree_nodes(tree_obj: dict[str, Any]) -> list[dict[str, float | int | bool]]:
+    lc = tree_obj["left_children"]
+    rc = tree_obj["right_children"]
+    si = tree_obj["split_indices"]
+    sc = tree_obj["split_conditions"]
+    dl = tree_obj["default_left"]
+    nodes: list[dict[str, float | int | bool]] = []
+    for idx in range(len(lc)):
+        is_leaf = int(lc[idx]) == -1
+        nodes.append(
+            {
+                "value": float(sc[idx]) if is_leaf else 0.0,
+                "feature_idx": 0 if is_leaf else int(si[idx]),
+                "threshold": 0.0 if is_leaf else float(sc[idx]),
+                "left": 0 if is_leaf else int(lc[idx]),
+                "right": 0 if is_leaf else int(rc[idx]),
+                "is_leaf": is_leaf,
+                "missing_left": bool(dl[idx]),
+            }
+        )
+    return nodes
+
+
+def export_xgboost_gbdt(model: Any, *, multiclass: bool = False) -> dict[str, Any]:  # noqa: ANN401
+    """Serialize an XGBClassifier into SerializedHgbdt JSON with strict_lt=True."""
+    raw = json.loads(model.get_booster().save_raw("json"))
+    bs_str = str(raw["learner"]["learner_model_param"]["base_score"]).strip()
+    bs_parsed = json.loads(bs_str) if bs_str.startswith("[") else [float(bs_str)]
+    trees = raw["learner"]["gradient_booster"]["model"]["trees"]
+    classes = [int(c) for c in getattr(model, "classes_", [0, 1] if not multiclass else [0, 1, 2])]
+    if not multiclass:
+        p0 = min(max(float(bs_parsed[0]), 1e-7), 1.0 - 1e-7)
+        baseline = [float(math.log(p0 / (1.0 - p0)))]
+        iterations = [[_export_xgb_tree_nodes(tr)] for tr in trees]
+    else:
+        baseline = [float(v) for v in bs_parsed]
+        tree_info = [int(k) for k in raw["learner"]["gradient_booster"]["model"]["tree_info"]]
+        n_classes = len(classes)
+        iterations = []
+        n_iters = len(trees) // max(n_classes, 1)
+        for it in range(n_iters):
+            per_cls: list[list[dict[str, float | int | bool]]] = [[] for _ in range(n_classes)]
+            base = it * n_classes
+            for j in range(n_classes):
+                ti = base + j
+                cls_idx = tree_info[ti] if ti < len(tree_info) else j
+                per_cls[cls_idx] = _export_xgb_tree_nodes(trees[ti])
+            iterations.append(per_cls)
+    return {
+        "baseline": baseline,
+        "classes": classes,
+        "iterations": iterations,
+        "strict_lt": True,
     }
 
 
@@ -113,12 +170,25 @@ def serialize_sim_models(models: SimModelBundle) -> dict[str, Any]:
                 "logit_bias": float(pp.pit_cb_logit_bias),
             }
             payload["pm2_cb_weight"] = float(pp.pit_cb_weight)
+        if pp.pit_xgb_model is not None and pp.pit_xgb_weight > 0.0:
+            payload["pm2_xgb"] = {
+                "gbdt": export_xgboost_gbdt(pp.pit_xgb_model, multiclass=False),
+                "logit_scale": float(pp.pit_xgb_logit_scale),
+                "logit_bias": float(pp.pit_xgb_logit_bias),
+            }
+            payload["pm2_xgb_weight"] = float(pp.pit_xgb_weight)
         if pp.compound_cb_model is not None and pp.compound_cb_weight > 0.0:
             payload["cm1_cb"] = {
                 "forest": export_catboost_forest(pp.compound_cb_model),
                 "temperature": float(pp.compound_cb_temperature),
             }
             payload["cm1_cb_weight"] = float(pp.compound_cb_weight)
+        if pp.compound_xgb_model is not None and pp.compound_xgb_weight > 0.0:
+            payload["cm1_xgb"] = {
+                "gbdt": export_xgboost_gbdt(pp.compound_xgb_model, multiclass=True),
+                "temperature": float(pp.compound_xgb_temperature),
+            }
+            payload["cm1_xgb_weight"] = float(pp.compound_xgb_weight)
     if models.overtake is not None:
         ov = models.overtake
         payload["om1"] = {

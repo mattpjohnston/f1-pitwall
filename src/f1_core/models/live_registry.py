@@ -19,6 +19,14 @@ from f1_core.ingest.manifest import discover_cached_races, discover_expanded_tra
 from f1_core.models.dnf_hazard import fit_dnf_hazard_bundle
 from f1_core.models.ml7_pace import DEFAULT_WEIGHTS_PATH, ML7PaceBundle
 from f1_core.models.neural_research_v2 import DEFAULT_SET_WEIGHTS, SetTransformerV2Bundle
+from f1_core.models.neural_research_v4 import (
+    DEFAULT_META_JSON,
+    DEFAULT_MID_GBDT_PKL,
+    DEFAULT_MID_WEIGHTS,
+    DEFAULT_PRE_GBDT_PKL,
+    DEFAULT_PRE_WEIGHTS,
+    PairwiseSetTransformerBundle,
+)
 from f1_core.models.overtake import OvertakeModelBundle
 from f1_core.models.pace_bayes import PriorParams, fit_priors
 from f1_core.models.pace_hybrid import HybridPaceBundle, fit_hybrid_residual_models
@@ -26,6 +34,7 @@ from f1_core.models.pit_policy import ALL_FEATURES, PitPolicyBundle
 from f1_core.models.prerace_priors import fit_circuit_prerace_priors
 from f1_core.models.sc_hazard import SCHazardModelBundle
 from f1_core.models.sc_timing import (
+    NeuralHawkesBundle,
     SCTimingModelBundle,
     fit_sc_timing_bundle,
     load_sc_timing_bundle,
@@ -44,6 +53,35 @@ class LiveMLModels:
     sc_timing: SCTimingModelBundle | None
     ml7_bundle: ML7PaceBundle | None = None
     set_transformer: SetTransformerV2Bundle | None = None
+    set_transformer_v4_mid: PairwiseSetTransformerBundle | None = None
+    set_transformer_v4_pre: PairwiseSetTransformerBundle | None = None
+    neural_hawkes: NeuralHawkesBundle | None = None
+
+
+def _load_optional_v4_bundles() -> tuple[
+    ML7PaceBundle | None,
+    SetTransformerV2Bundle | None,
+    PairwiseSetTransformerBundle | None,
+    PairwiseSetTransformerBundle | None,
+    NeuralHawkesBundle | None,
+]:
+    return (
+        ML7PaceBundle.load(DEFAULT_WEIGHTS_PATH),
+        SetTransformerV2Bundle.load(DEFAULT_SET_WEIGHTS),
+        PairwiseSetTransformerBundle.load(
+            DEFAULT_MID_WEIGHTS,
+            meta_path=DEFAULT_META_JSON,
+            meta_key="midrace",
+            gbdt_path=DEFAULT_MID_GBDT_PKL,
+        ),
+        PairwiseSetTransformerBundle.load(
+            DEFAULT_PRE_WEIGHTS,
+            meta_path=DEFAULT_META_JSON,
+            meta_key="prerace",
+            gbdt_path=DEFAULT_PRE_GBDT_PKL,
+        ),
+        NeuralHawkesBundle.load(),
+    )
 
 
 def recency_weights(races: list[RaceData], lam: float) -> dict[int, float]:
@@ -56,13 +94,18 @@ def fit_expanded_v3_bundles(
     data_dir: Path,
     *,
     pass_cb_weight: float = 0.5,
+    pit_xgb_weight: float = 0.65,
     sim_cal: SimCalibrationParams | None = None,
 ) -> tuple[PriorParams, SimModelBundle]:
     """Fit CV-winning expanded v3 models strictly on supplied <=2024 training races."""
     priors = fit_priors(train_races)
     w_pit = recency_weights(train_races, 0.55)
     pit_b = PitPolicyBundle.fit_from_races(
-        train_races, priors, race_weights=w_pit, data_dir=data_dir
+        train_races,
+        priors,
+        race_weights=w_pit,
+        data_dir=data_dir,
+        pit_xgb_weight=pit_xgb_weight,
     )
     ge_races = [r for r in train_races if r.spec.year >= 2022]
     ov_b = OvertakeModelBundle.fit_from_races(
@@ -75,6 +118,7 @@ def fit_expanded_v3_bundles(
     dnf_b = fit_dnf_hazard_bundle(train_races)
     ml7_b = ML7PaceBundle.load(DEFAULT_WEIGHTS_PATH) if DEFAULT_WEIGHTS_PATH.exists() else None
     pre_priors = fit_circuit_prerace_priors(DEFAULT_HIST_DIR, max_year=2024)
+    nh_b = NeuralHawkesBundle.load()
     return priors, SimModelBundle(
         pit_policy=pit_b,
         overtake=ov_b,
@@ -84,6 +128,7 @@ def fit_expanded_v3_bundles(
         sim_cal=sim_cal,
         ml7_pace=ml7_b,
         prerace_priors=pre_priors,
+        neural_hawkes=nh_b,
     )
 
 
@@ -107,7 +152,11 @@ def build_and_save_live_models(
     hybrid = fit_hybrid_residual_models(train_races, priors)
     w_pit = recency_weights(train_races, 0.55)
     pit_policy = PitPolicyBundle.fit_from_races(
-        train_races, priors, race_weights=w_pit, data_dir=data_dir
+        train_races,
+        priors,
+        race_weights=w_pit,
+        data_dir=data_dir,
+        pit_xgb_weight=0.65,
     )
     sc_timing = fit_sc_timing_bundle(train_races)
 
@@ -124,11 +173,17 @@ def build_and_save_live_models(
             fh,
             protocol=pickle.HIGHEST_PROTOCOL,
         )
+    ml7_bundle, set_bundle, set_v4_mid, set_v4_pre, nh_bundle = _load_optional_v4_bundles()
     return LiveMLModels(
         priors=priors,
         hybrid_bundle=hybrid,
         pit_policy=pit_policy,
         sc_timing=sc_timing,
+        ml7_bundle=ml7_bundle,
+        set_transformer=set_bundle,
+        set_transformer_v4_mid=set_v4_mid,
+        set_transformer_v4_pre=set_v4_pre,
+        neural_hawkes=nh_bundle,
     )
 
 
@@ -150,8 +205,7 @@ def load_live_models(
             ALL_FEATURES
         ):
             pit_policy = None
-        ml7_bundle = ML7PaceBundle.load(DEFAULT_WEIGHTS_PATH)
-        set_bundle = SetTransformerV2Bundle.load(DEFAULT_SET_WEIGHTS)
+        ml7_bundle, set_bundle, set_v4_mid, set_v4_pre, nh_bundle = _load_optional_v4_bundles()
         return LiveMLModels(
             priors=payload["priors"],
             hybrid_bundle=payload["hybrid"],
@@ -159,10 +213,12 @@ def load_live_models(
             sc_timing=sc_timing,
             ml7_bundle=ml7_bundle,
             set_transformer=set_bundle,
+            set_transformer_v4_mid=set_v4_mid,
+            set_transformer_v4_pre=set_v4_pre,
+            neural_hawkes=nh_bundle,
         )
 
-    ml7_bundle = ML7PaceBundle.load(DEFAULT_WEIGHTS_PATH)
-    set_bundle = SetTransformerV2Bundle.load(DEFAULT_SET_WEIGHTS)
+    ml7_bundle, set_bundle, set_v4_mid, set_v4_pre, nh_bundle = _load_optional_v4_bundles()
     return LiveMLModels(
         priors=fallback_priors,
         hybrid_bundle=None,
@@ -170,4 +226,7 @@ def load_live_models(
         sc_timing=sc_timing,
         ml7_bundle=ml7_bundle,
         set_transformer=set_bundle,
+        set_transformer_v4_mid=set_v4_mid,
+        set_transformer_v4_pre=set_v4_pre,
+        neural_hawkes=nh_bundle,
     )

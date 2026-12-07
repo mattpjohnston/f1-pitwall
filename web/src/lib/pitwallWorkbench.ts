@@ -223,6 +223,55 @@ export interface PostRaceDebriefSummary {
   verdict: string;
 }
 
+export interface ContingencyPlanCard {
+  planId: "A" | "B" | "C";
+  label: string;
+  headline: string;
+  stopLap: number;
+  compound: DryCompound;
+  exitPos: number;
+  exitTraffic: string;
+  projectedFinishPos: number;
+  expectedPoints: number;
+  rationale: string;
+}
+
+export interface ScVscTriggerCell {
+  lap: number;
+  scBoxDeltaPts: number;
+  vscBoxDeltaPts: number;
+  scCall: "BOX NOW" | "STAY OUT";
+  vscCall: "BOX NOW" | "STAY OUT";
+}
+
+export interface ContingencyStrategyTree {
+  focusDriverCode: string;
+  rivalDriverCode: string;
+  scNext5ProbPct: number;
+  scRemainingProbPct: number;
+  plans: ContingencyPlanCard[];
+  triggerWindow: ScVscTriggerCell[];
+  scSweetSpotLaps: [number, number] | null;
+  vscSweetSpotLaps: [number, number] | null;
+  coverTriggerRule: string;
+  wetCrossoverRule: string;
+}
+
+export interface DecisionAttributionDriver {
+  id: string;
+  label: string;
+  deltaSeconds: number;
+  deltaPoints: number;
+  summary: string;
+}
+
+export interface DecisionAttributionSummary {
+  recommendation: "BOX NOW" | "STAY OUT";
+  netGainSeconds: number;
+  netGainPoints: number;
+  drivers: DecisionAttributionDriver[];
+}
+
 const COMPOUND_VIABLE: Record<string, number> = {
   SOFT: 22,
   MEDIUM: 34,
@@ -1295,5 +1344,345 @@ export function computePostRaceDebrief(
     pointsDeltaVsOptimal: deltaPts,
     turningPoints,
     verdict,
+  };
+}
+
+export function computeDecisionAttribution(
+  bundle: CaseStudyAuditBundle,
+  currentLap: number,
+  egoDriverNumber: number,
+  rivalDriverNumber: number,
+  nextCompound: DryCompound,
+): DecisionAttributionSummary {
+  const frames = getCausalFrames(bundle, currentLap);
+  const lastFrame = frames[frames.length - 1];
+  const cars = lastFrame?.cars ?? [];
+  const ego = cars.find((c) => c.driver_number === egoDriverNumber) ?? cars[0];
+  const undercut = computeUndercutOvercut(
+    bundle,
+    currentLap,
+    egoDriverNumber,
+    rivalDriverNumber,
+    nextCompound,
+  );
+  const exitNow = predictPitExit(
+    bundle,
+    currentLap,
+    egoDriverNumber,
+    currentLap,
+    "green",
+  );
+  const desk = computeTyreDesk(bundle, null, null, currentLap);
+  const egoRow = desk.matrix.find((r) => r.driverNumber === egoDriverNumber);
+
+  const remLaps = Math.max(2, bundle.total_laps - currentLap);
+  const pitLoss = regimePitLoss(bundle, "green");
+  const scDiscount = pitLoss - regimePitLoss(bundle, "sc");
+  const scHazard5 = Math.min(
+    0.65,
+    Math.max(0.02, lastFrame?.sc_hazard_next5 ?? 0.12),
+  );
+
+  // 1. Fresh-tyre pace advantage over next 8 laps net of warm-up lap
+  const freshHorizon = Math.min(8, remLaps);
+  const freshPaceGainS = Number(
+    (
+      undercut.freshVsWornDeltaSPerLap * Math.max(1, freshHorizon - 1) -
+      undercut.outLapWarmupDeltaS -
+      pitLoss * 0.18
+    ).toFixed(2),
+  );
+
+  // 2. Tyre degradation & cliff avoidance value (positive => boxing avoids cliff loss)
+  const cliffRisk = egoRow?.cliffRiskNext3 ?? 0.15;
+  const egoSlope = ego?.deg_slope_mean ?? 0.065;
+  const cliffAvoidS = Number(
+    (cliffRisk * 4.2 + Math.max(0, egoSlope - 0.055) * 18.0).toFixed(2),
+  );
+
+  // 3. Pit-exit traffic & overtaking friction (negative when dropping into DRS traffic)
+  const trafficS = Number(
+    (exitNow.inDrsTrain ? -1.65 : exitNow.cleanAir ? 0.45 : -0.55).toFixed(2),
+  );
+
+  // 4. Rival undercut / cover exposure
+  const rivalExposureS = Number(
+    (undercut.undercutNetGainS - undercut.overcutNetGainS > 0.15
+      ? Math.min(
+          2.4,
+          (undercut.undercutNetGainS - undercut.overcutNetGainS) * 0.75,
+        )
+      : Math.max(
+          -1.8,
+          (undercut.undercutNetGainS - undercut.overcutNetGainS) * 0.6,
+        )
+    ).toFixed(2),
+  );
+
+  // 5. Safety Car wait-value (negative if SC is imminent so waiting saves cheap stop)
+  const scWaitS = Number((-scHazard5 * scDiscount * 0.55).toFixed(2));
+
+  const secToPts = 0.42;
+  const drivers: DecisionAttributionDriver[] = [
+    {
+      id: "fresh_pace",
+      label: "Fresh-tyre pace advantage",
+      deltaSeconds: freshPaceGainS,
+      deltaPoints: Number((freshPaceGainS * secToPts).toFixed(2)),
+      summary: `${nextCompound[0] + nextCompound.slice(1).toLowerCase()} pace gain of +${undercut.freshVsWornDeltaSPerLap.toFixed(2)} s/lap net of ${undercut.outLapWarmupDeltaS.toFixed(1)}s warm-up.`,
+    },
+    {
+      id: "tyre_cliff",
+      label: "Wear & tyre cliff avoidance",
+      deltaSeconds: cliffAvoidS,
+      deltaPoints: Number((cliffAvoidS * secToPts).toFixed(2)),
+      summary: `${Math.round(cliffRisk * 100)}% 3-lap cliff risk on current ${ego?.tyre_age ?? 0}L tyres (+${egoSlope.toFixed(3)} s/lap wear).`,
+    },
+    {
+      id: "exit_traffic",
+      label: "Pit-exit traffic & clean air",
+      deltaSeconds: trafficS,
+      deltaPoints: Number((trafficS * secToPts).toFixed(2)),
+      summary: exitNow.trafficSummary,
+    },
+    {
+      id: "rival_cover",
+      label: "Rival undercut & cover pressure",
+      deltaSeconds: rivalExposureS,
+      deltaPoints: Number((rivalExposureS * secToPts).toFixed(2)),
+      summary:
+        rivalExposureS >= 0
+          ? `Undercutting ${undercut.rivalDriverCode} protects track position before Lap ${undercut.coverLapDeadline}.`
+          : `Staying out holds track position over ${undercut.rivalDriverCode} cleanly.`,
+    },
+    {
+      id: "sc_option",
+      label: "Safety Car wait option value",
+      deltaSeconds: scWaitS,
+      deltaPoints: Number((scWaitS * secToPts).toFixed(2)),
+      summary: `${Math.round(scHazard5 * 100)}% 5-lap neutralization odds (${scDiscount.toFixed(1)}s discount if yellow falls).`,
+    },
+  ];
+
+  const netS = Number(
+    drivers.reduce((acc, d) => acc + d.deltaSeconds, 0).toFixed(2),
+  );
+  const netPts = Number((netS * secToPts).toFixed(2));
+  return {
+    recommendation: netPts >= 0.25 ? "BOX NOW" : "STAY OUT",
+    netGainSeconds: netS,
+    netGainPoints: netPts,
+    drivers,
+  };
+}
+
+export function computeContingencyStrategyTree(
+  bundle: CaseStudyAuditBundle,
+  currentLap: number,
+  egoDriverNumber: number,
+  rivalDriverNumber: number,
+  nextCompound: DryCompound,
+): ContingencyStrategyTree {
+  const frames = getCausalFrames(bundle, currentLap);
+  const lastFrame = frames[frames.length - 1];
+  const cars = lastFrame?.cars ?? [];
+  const ego = cars.find((c) => c.driver_number === egoDriverNumber) ?? cars[0];
+  const rival =
+    cars.find((c) => c.driver_number === rivalDriverNumber) ??
+    cars.find((c) => c.driver_number !== ego?.driver_number) ??
+    ego;
+
+  const undercut = computeUndercutOvercut(
+    bundle,
+    currentLap,
+    egoDriverNumber,
+    rivalDriverNumber,
+    nextCompound,
+  );
+  const totalLaps = bundle.total_laps;
+  const maxLap = Math.max(currentLap + 1, totalLaps - 2);
+  const optStart = undercut.optimalOneStopWindow[0];
+  const optEnd = undercut.optimalOneStopWindow[1];
+
+  const planALap = Math.min(
+    maxLap,
+    Math.max(
+      currentLap + 1,
+      bundle.regret_curve.best_pit_lap ?? Math.round((optStart + optEnd) * 0.5),
+    ),
+  );
+  const planBLap = Math.min(
+    maxLap,
+    Math.max(currentLap + 1, Math.min(planALap - 2, undercut.coverLapDeadline)),
+  );
+  const planCLap = Math.min(maxLap, Math.max(planALap + 3, optEnd));
+  const altComp: DryCompound =
+    nextCompound === "HARD"
+      ? "MEDIUM"
+      : ego?.compound === "HARD"
+        ? "MEDIUM"
+        : "HARD";
+
+  const makePlan = (
+    planId: "A" | "B" | "C",
+    label: string,
+    stopLap: number,
+    comp: DryCompound,
+    rationale: string,
+  ): ContingencyPlanCard => {
+    const exit = predictPitExit(
+      bundle,
+      currentLap,
+      egoDriverNumber,
+      stopLap,
+      "green",
+    );
+    const sim = simulateMultiCarStrategyPlan(
+      bundle,
+      currentLap,
+      [
+        {
+          driverNumber: egoDriverNumber,
+          stops: [{ lap: stopLap, compound: comp }],
+        },
+      ],
+      {
+        scLap: null,
+        scMode: "NONE",
+        rainOnsetLap: null,
+        slowStopExtraS: 0,
+        penaltyS: 0,
+        wearSpikeMultiplier: 1,
+      },
+      egoDriverNumber,
+    );
+    const egoRow =
+      sim.rows.find((r) => r.driverNumber === egoDriverNumber) ?? sim.rows[0];
+    const projPos = egoRow?.projectedPos ?? exit.projectedPosition;
+    const expPts = Number(
+      (pointsForPos(projPos) + (egoRow?.podiumProb ?? 0) * 1.4).toFixed(2),
+    );
+    return {
+      planId,
+      label,
+      headline: `Box Lap ${stopLap} -> ${comp[0] + comp.slice(1).toLowerCase()}`,
+      stopLap,
+      compound: comp,
+      exitPos: exit.projectedPosition,
+      exitTraffic: exit.cleanAir
+        ? `Clean air (${exit.carAheadCode ? `+${exit.gapAheadS?.toFixed(1)}s behind ${exit.carAheadCode}` : "leading"})`
+        : `Traffic P${exit.projectedPosition} (${exit.carAheadCode ?? "pack"})`,
+      projectedFinishPos: projPos,
+      expectedPoints: expPts,
+      rationale,
+    };
+  };
+
+  const plans: ContingencyPlanCard[] = [
+    makePlan(
+      "A",
+      "Plan A · Green-flag optimal",
+      planALap,
+      nextCompound,
+      "Balances tyre degradation, clean-air pit exit, and minimum expected race time.",
+    ),
+    makePlan(
+      "B",
+      "Plan B · Aggressive undercut",
+      planBLap,
+      nextCompound === "HARD" ? "MEDIUM" : nextCompound,
+      `Early strike ahead of ${rival?.driver_code ?? "rival"} cover deadline (Lap ${undercut.coverLapDeadline}).`,
+    ),
+    makePlan(
+      "C",
+      "Plan C · Offset long stint",
+      planCLap,
+      altComp,
+      "Extends stint to capture Safety Car probability and late fresh-tyre pace offset.",
+    ),
+  ];
+
+  // Build 15-lap SC/VSC immediate-box trigger window
+  const fullPitS = regimePitLoss(bundle, "green");
+  const scPitS = regimePitLoss(bundle, "sc");
+  const vscPitS = regimePitLoss(bundle, "vsc");
+  const scSavedS = fullPitS - scPitS;
+  const vscSavedS = fullPitS - vscPitS;
+  const egoAge0 = ego?.tyre_age ?? 10;
+  const egoSlope = ego?.deg_slope_mean ?? 0.065;
+
+  const triggerWindow: ScVscTriggerCell[] = [];
+  const horizonEnd = Math.min(totalLaps - 2, currentLap + 14);
+  for (let lap = currentLap + 1; lap <= horizonEnd; lap++) {
+    const dt = lap - currentLap;
+    const rem = totalLaps - lap;
+    const ageAtLap = egoAge0 + dt;
+    const stayOutPenaltyS =
+      Math.max(0, ageAtLap - 8) * egoSlope * Math.min(rem, 12) * 0.14;
+    const distFromOpt = Math.abs(lap - planALap);
+    const scNetS = scSavedS * 0.45 + stayOutPenaltyS - distFromOpt * 0.18;
+    const vscNetS =
+      vscSavedS * 0.42 + stayOutPenaltyS - distFromOpt * 0.24 - 1.1;
+    const scDelta = Number((scNetS * 0.38).toFixed(2));
+    const vscDelta = Number((vscNetS * 0.35).toFixed(2));
+    triggerWindow.push({
+      lap,
+      scBoxDeltaPts: scDelta,
+      vscBoxDeltaPts: vscDelta,
+      scCall: scDelta >= 0.3 ? "BOX NOW" : "STAY OUT",
+      vscCall: vscDelta >= 0.3 ? "BOX NOW" : "STAY OUT",
+    });
+  }
+
+  const scBoxLaps = triggerWindow
+    .filter((c) => c.scCall === "BOX NOW")
+    .map((c) => c.lap);
+  const vscBoxLaps = triggerWindow
+    .filter((c) => c.vscCall === "BOX NOW")
+    .map((c) => c.lap);
+  const scSweetSpotLaps: [number, number] | null =
+    scBoxLaps.length > 0
+      ? [scBoxLaps[0]!, scBoxLaps[scBoxLaps.length - 1]!]
+      : null;
+  const vscSweetSpotLaps: [number, number] | null =
+    vscBoxLaps.length > 0
+      ? [vscBoxLaps[0]!, vscBoxLaps[vscBoxLaps.length - 1]!]
+      : null;
+
+  const scNext5 = Math.round(
+    Math.min(95, Math.max(2, (lastFrame?.sc_hazard_next5 ?? 0.12) * 100)),
+  );
+  const remFrac = Math.max(
+    0.05,
+    (totalLaps - currentLap) / Math.max(totalLaps, 1),
+  );
+  const cSc = bundle.sim_grid?.circuit_sc_rate ?? 0.03;
+  const scRem = Math.round(
+    (1 -
+      Math.pow(1 - Math.min(0.2, cSc), Math.max(1, totalLaps - currentLap))) *
+      100,
+  );
+
+  const coverTriggerRule = `Cover ${rival?.driver_code ?? "rival"} immediately if gap closes below ${(1.8 + Math.max(0, undercut.outLapWarmupDeltaS - 0.5)).toFixed(1)}s before Lap ${undercut.coverLapDeadline}; otherwise hold for Plan C overcut to Lap ${planCLap}.`;
+  const rainNow = lastFrame?.rainfall ?? 0;
+  const paybackReq = Number(
+    (fullPitS / Math.max(totalLaps - currentLap, 4)).toFixed(2),
+  );
+  const wetCrossoverRule =
+    rainNow > 0
+      ? `Box back to slicks once dry line beats Intermediates by at least +${Math.max(1.2, paybackReq).toFixed(1)} s/lap (${Math.max(1, Math.round(remFrac * totalLaps))}L left).`
+      : `Hold slicks unless rain slows dry pace by more than +${Math.max(1.8, paybackReq + 0.6).toFixed(1)} s/lap over remaining laps.`;
+
+  return {
+    focusDriverCode: ego?.driver_code ?? bundle.target_driver_code,
+    rivalDriverCode: rival?.driver_code ?? "RIV",
+    scNext5ProbPct: scNext5,
+    scRemainingProbPct: Math.max(scNext5, scRem),
+    plans,
+    triggerWindow,
+    scSweetSpotLaps,
+    vscSweetSpotLaps,
+    coverTriggerRule,
+    wetCrossoverRule,
   };
 }

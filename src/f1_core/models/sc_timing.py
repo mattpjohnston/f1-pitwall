@@ -42,6 +42,170 @@ SC_TIMING_FEATURES: tuple[str, ...] = (
 )
 
 _RESTART_DECAY_TAU = 2.5
+DEFAULT_NEURAL_HAWKES_V3_WEIGHTS = (
+    Path(__file__).resolve().parents[3] / "outputs" / "neural_hawkes_v3_weights.npz"
+)
+DEFAULT_NEURAL_HAWKES_V2_WEIGHTS = (
+    Path(__file__).resolve().parents[3] / "outputs" / "neural_hawkes_v2_weights.npz"
+)
+
+
+def _sig_np(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -25.0, 25.0)))
+
+
+def _silu_np(x: np.ndarray) -> np.ndarray:
+    return x * _sig_np(x)
+
+
+@dataclass(frozen=True)
+class NeuralHawkesBundle:
+    """Zero-dependency pure-NumPy causal GRU residual SC-HAWKES forecaster."""
+
+    xm: np.ndarray
+    xs: np.ndarray
+    models: tuple[dict[str, np.ndarray], ...]
+
+    @classmethod
+    def load(
+        cls,
+        path: Path | None = None,
+    ) -> NeuralHawkesBundle | None:
+        cand = path
+        if cand is None:
+            cand = (
+                DEFAULT_NEURAL_HAWKES_V3_WEIGHTS
+                if DEFAULT_NEURAL_HAWKES_V3_WEIGHTS.is_file()
+                else DEFAULT_NEURAL_HAWKES_V2_WEIGHTS
+            )
+        if not cand.is_file():
+            return None
+        with np.load(cand) as raw:
+            files = raw.files
+            n_m = int(raw["n_models"]) if "n_models" in files else 1
+            models: list[dict[str, np.ndarray]] = []
+            if "n_models" in files:
+                for idx in range(n_m):
+                    pfx = f"m{idx}_"
+                    models.append(
+                        {
+                            k[len(pfx) :]: np.array(raw[k], dtype=np.float32)
+                            for k in files
+                            if k.startswith(pfx)
+                        }
+                    )
+            else:
+                models.append(
+                    {k[2:]: np.array(raw[k], dtype=np.float32) for k in files if k.startswith("p_")}
+                )
+            xm = np.array(raw["xm"], dtype=np.float32)
+            xs = np.maximum(np.array(raw["xs"], dtype=np.float32), 1e-4)
+        return cls(xm=xm, xs=xs, models=tuple(models))
+
+    def _predict_single_probs(
+        self,
+        p: dict[str, np.ndarray],
+        xn: np.ndarray,
+        base_logit: np.ndarray,
+    ) -> np.ndarray:
+        # xn: (B, T, 13), base_logit: (B, T)
+        bsz, seq_t, _ = xn.shape
+        w_ih = p["gru.weight_ih_l0"]
+        w_hh = p["gru.weight_hh_l0"]
+        b_ih = p["gru.bias_ih_l0"]
+        b_hh = p["gru.bias_hh_l0"]
+        hid = w_hh.shape[1]
+        h = np.zeros((bsz, hid), dtype=np.float32)
+        hs = np.empty((bsz, seq_t, hid), dtype=np.float32)
+        x_proj = np.einsum("bti,gi->btg", xn, w_ih) + b_ih[None, None, :]
+        for t in range(seq_t):
+            h_proj = h @ w_hh.T + b_hh[None, :]
+            xr, xz, xn_g = np.split(x_proj[:, t, :], 3, axis=-1)
+            hr, hz, hn = np.split(h_proj, 3, axis=-1)
+            r = _sig_np(xr + hr)
+            z = _sig_np(xz + hz)
+            n = np.tanh(xn_g + r * hn)
+            h = (1.0 - z) * n + z * h
+            hs[:, t, :] = h
+        mu = np.mean(hs, axis=-1, keepdims=True)
+        var = np.mean((hs - mu) ** 2, axis=-1, keepdims=True)
+        hn_ln = ((hs - mu) / np.sqrt(var + 1e-5)) * p["ln.weight"] + p["ln.bias"]
+        h1 = _silu_np(hn_ln @ p["head.1.weight"].T + p["head.1.bias"])
+        delta = (h1 @ p["head.3.weight"].T + p["head.3.bias"])[..., 0]
+        gate = float(np.tanh(float(p["gate"].item())))
+        return np.asarray(_sig_np(base_logit + gate * delta), dtype=np.float64)
+
+    def predict_sequence_batch(self, seq_x: np.ndarray, base_logit: np.ndarray) -> np.ndarray:
+        """Predict strictly causal per-lap SC probabilities of shape `(B, T)`."""
+        xn = ((seq_x.astype(np.float32) - self.xm) / self.xs).astype(np.float32)
+        bl = base_logit.astype(np.float32)
+        probs = np.zeros_like(bl, dtype=np.float64)
+        for m in self.models:
+            probs += self._predict_single_probs(m, xn, bl) / float(len(self.models))
+        return np.clip(probs, 0.001, 0.65)
+
+    def forecast_future_hazards(
+        self,
+        base_bundle: SCTimingModelBundle,
+        *,
+        circuit: str,
+        current_lap: int,
+        total_laps: int,
+        rainfall: int = 0,
+        prev_sc_count: int = 0,
+        laps_since_last_sc: int | None = None,
+        pack_tightness: float = 0.35,
+        history_seq: np.ndarray | None = None,
+    ) -> list[float]:
+        """Project strictly causal per-lap SC odds for laps `current_lap+1 .. total_laps`."""
+        n_rem = max(0, total_laps - current_lap)
+        if n_rem == 0:
+            return []
+        c_rate = base_bundle.circuit_sc_rates.get(circuit, base_bundle.global_lap_rate)
+        seq_rows: list[np.ndarray] = []
+        base_logits: list[float] = []
+        if history_seq is not None and len(history_seq) > 0:
+            for row in history_seq:
+                seq_rows.append(np.asarray(row, dtype=np.float32))
+                # Any finite history row uses unit placeholder logit before future slice
+                base_logits.append(0.0)
+        n_hist = len(seq_rows)
+        for idx, lap in enumerate(range(current_lap + 1, total_laps + 1)):
+            eff_since = (
+                (laps_since_last_sc + idx + 1)
+                if (prev_sc_count > 0 and laps_since_last_sc is not None)
+                else None
+            )
+            base_x = _feature_row(
+                lap=lap,
+                total_laps=total_laps,
+                circuit_sc_rate=c_rate,
+                rainfall=rainfall,
+                prev_sc_count=prev_sc_count,
+                laps_since_sc=eff_since,
+                pack_tightness=pack_tightness,
+            )
+            p_base = base_bundle.per_lap_prob(
+                lap=lap,
+                total_laps=total_laps,
+                circuit=circuit,
+                rainfall=rainfall,
+                prev_sc_count=prev_sc_count,
+                laps_since_sc=eff_since,
+                pack_tightness=pack_tightness,
+            )
+            p_clip = float(np.clip(p_base, 1e-5, 1.0 - 1e-5))
+            base_logits.append(math.log(p_clip / (1.0 - p_clip)))
+            pt = float(np.clip(pack_tightness, 0.0, 1.0))
+            seq_rows.append(
+                np.concatenate(
+                    [base_x.astype(np.float32), np.array([pt, 0.0, 0.0, 0.0], dtype=np.float32)]
+                )
+            )
+        seq_arr = np.stack(seq_rows, axis=0)[None, :, :]
+        bl_arr = np.asarray(base_logits, dtype=np.float32)[None, :]
+        pred = self.predict_sequence_batch(seq_arr, bl_arr)[0, n_hist:]
+        return [float(v) for v in pred]
 
 
 class LapHazardPoint(BaseModel):
@@ -297,6 +461,8 @@ class SCTimingModelBundle(BaseModel):
         prev_sc_count: int = 0,
         laps_since_last_sc: int | None = None,
         pack_tightness: float = 0.35,
+        neural_hawkes: NeuralHawkesBundle | None = None,
+        history_seq: np.ndarray | None = None,
     ) -> SafetyCarForecast:
         """Forecast remaining-race SC odds and lap-by-lap next-SC distribution from current_lap."""
         c_rate = self.circuit_sc_rates.get(circuit, self.global_lap_rate)
@@ -324,6 +490,21 @@ class SCTimingModelBundle(BaseModel):
         profile: list[LapHazardPoint] = []
         best_lap: int | None = None
         best_pmf = -1.0
+        neural_probs = (
+            neural_hawkes.forecast_future_hazards(
+                self,
+                circuit=circuit,
+                current_lap=current_lap,
+                total_laps=total_laps,
+                rainfall=rainfall,
+                prev_sc_count=prev_sc_count,
+                laps_since_last_sc=laps_since_last_sc,
+                pack_tightness=pack_tightness,
+                history_seq=history_seq,
+            )
+            if neural_hawkes is not None
+            else None
+        )
 
         for idx, lap in enumerate(range(current_lap + 1, total_laps + 1)):
             eff_since = (
@@ -331,15 +512,18 @@ class SCTimingModelBundle(BaseModel):
                 if (prev_sc_count > 0 and laps_since_last_sc is not None)
                 else None
             )
-            h = self.per_lap_prob(
-                lap=lap,
-                total_laps=total_laps,
-                circuit=circuit,
-                rainfall=rainfall,
-                prev_sc_count=prev_sc_count,
-                laps_since_sc=eff_since,
-                pack_tightness=pack_tightness,
-            )
+            if neural_probs is not None and idx < len(neural_probs):
+                h = float(neural_probs[idx])
+            else:
+                h = self.per_lap_prob(
+                    lap=lap,
+                    total_laps=total_laps,
+                    circuit=circuit,
+                    rainfall=rainfall,
+                    prev_sc_count=prev_sc_count,
+                    laps_since_sc=eff_since,
+                    pack_tightness=pack_tightness,
+                )
             pmf = surv * h
             surv *= 1.0 - h
             if idx < 5:

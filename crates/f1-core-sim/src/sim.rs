@@ -659,11 +659,11 @@ fn run_coupled_rollouts_raw(
                 }
             }
 
-            // 1. Neutralization hazard (DNF-coupled + SC-HAWKES v2 / SCB1).
+            // 1. Neutralization hazard (DNF-coupled + NeuralHawkes / SC-HAWKES v2 / SCB1).
             if neut_rem == 0 && pert.sc_hazard_multiplier > 0.0 {
                 let sc_base = if let Some(hawkes) = models.and_then(|m| m.sc_hawkes.as_ref()) {
                     let laps_since = last_sc_lap.map(|l| (ln - l).max(1));
-                    hawkes.predict_per_lap_hazard(
+                    let h_now = hawkes.predict_per_lap_hazard(
                         ln,
                         grid.total_laps,
                         grid.circuit_sc_rate,
@@ -671,7 +671,36 @@ fn run_coupled_rollouts_raw(
                         prev_sc_cnt,
                         laps_since,
                         pack_tightness,
-                    )
+                    );
+                    if let Some(&nh) = grid.neural_sc_lap_hazards.get(step) {
+                        if nh > 0.0 {
+                            let init_since = if grid.prev_sc_count > 0 {
+                                grid.laps_since_sc.map(|d| (d + (step as i32) + 1).max(1))
+                            } else {
+                                None
+                            };
+                            let h_init = hawkes.predict_per_lap_hazard(
+                                ln,
+                                grid.total_laps,
+                                grid.circuit_sc_rate,
+                                grid.rainfall,
+                                grid.prev_sc_count,
+                                init_since,
+                                0.35,
+                            );
+                            (nh * (h_now / h_init.max(1e-4))).clamp(0.001, 0.65)
+                        } else {
+                            h_now
+                        }
+                    } else {
+                        h_now
+                    }
+                } else if let Some(&nh) = grid.neural_sc_lap_hazards.get(step) {
+                    if nh > 0.0 {
+                        nh.clamp(0.001, 0.65)
+                    } else {
+                        grid.sc_base_per_lap
+                    }
                 } else if let Some(scb1) = models.and_then(|m| m.scb1.as_ref()) {
                     let is_open = if ln <= 3 { 1.0 } else { 0.0 };
                     scb1.predict_per_lap_hazard(grid.circuit_sc_rate, is_open, rainfall_now as f64)
@@ -2464,6 +2493,7 @@ mod tests {
                 [0.140, 0.780, 0.080],
                 [0.015, 0.095, 0.890],
             ],
+            neural_sc_lap_hazards: Vec::new(),
             cars,
         }
     }

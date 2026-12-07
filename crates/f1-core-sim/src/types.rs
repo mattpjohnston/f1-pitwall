@@ -107,6 +107,8 @@ pub struct SimInitialGrid {
     pub wetness_state: i32,
     #[serde(default = "default_wet_trans_matrix")]
     pub wet_trans_matrix: [[f64; 3]; 3],
+    #[serde(default)]
+    pub neural_sc_lap_hazards: Vec<f64>,
     pub cars: Vec<SimCarInitialState>,
 }
 

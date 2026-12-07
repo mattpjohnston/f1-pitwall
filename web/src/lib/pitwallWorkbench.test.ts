@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildRaceTrace,
   computeCatchPassAndDefense,
+  computeContingencyStrategyTree,
+  computeDecisionAttribution,
   computePostRaceDebrief,
   computeTeammateDoubleStackAndPush,
   computeTyreDesk,
@@ -333,5 +335,18 @@ describe("pitwallWorkbench calculations", () => {
     const deb = computePostRaceDebrief(b);
     expect(deb.optimalPitLap).toBe(13);
     expect(deb.turningPoints).toHaveLength(1);
+  });
+
+  it("computes contingency strategy tree (Plan A/B/C + SC/VSC matrix) and decision attribution", () => {
+    const b = makeBundle();
+    const tree = computeContingencyStrategyTree(b, 12, 81, 4, "HARD");
+    expect(tree.plans).toHaveLength(3);
+    expect(tree.plans[0]!.planId).toBe("A");
+    expect(tree.triggerWindow.length).toBeGreaterThan(5);
+    expect(tree.coverTriggerRule).toContain("NOR");
+
+    const attr = computeDecisionAttribution(b, 12, 81, 4, "HARD");
+    expect(attr.drivers).toHaveLength(5);
+    expect(["BOX NOW", "STAY OUT"]).toContain(attr.recommendation);
   });
 });

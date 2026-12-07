@@ -31,7 +31,7 @@ from f1_core.models.pit_policy import (
 )
 from f1_core.models.prerace_priors import CircuitPreRacePriors
 from f1_core.models.sc_hazard import SCHazardModelBundle
-from f1_core.models.sc_timing import SCTimingModelBundle
+from f1_core.models.sc_timing import NeuralHawkesBundle, SCTimingModelBundle
 
 COMPOUND_TO_CODE: dict[str, int] = {
     "SOFT": 0,
@@ -130,6 +130,7 @@ class SimInitialGrid(BaseModel):
             [0.015, 0.095, 0.890],
         ]
     )
+    neural_sc_lap_hazards: list[float] = Field(default_factory=list)
     cars: list[SimCarInitialState] = Field(min_length=2)
 
 
@@ -439,6 +440,7 @@ class SimModelBundle:
     sim_cal: SimCalibrationParams | None = None
     ml7_pace: ML7PaceBundle | None = None
     prerace_priors: CircuitPreRacePriors | None = None
+    neural_hawkes: NeuralHawkesBundle | None = None
 
 
 @dataclass(frozen=True)
@@ -484,6 +486,8 @@ def build_sim_grid_at_lap(
     dnf_hazard: DNFHazardModelBundle | None = None,
     ml7_pace: ML7PaceBundle | None = None,
     ml7_pace_blend: float = 0.35,
+    sc_timing: SCTimingModelBundle | None = None,
+    neural_hawkes: NeuralHawkesBundle | None = None,
 ) -> SimInitialGrid:
     """Rewind a race strictly causally to decision_lap and emit a validated SimInitialGrid.
 
@@ -995,6 +999,22 @@ def build_sim_grid_at_lap(
     laps_since_sc_val = (
         max(0, decision_lap - max(last_neut_end_lap, 1)) if prev_sc_count > 0 else None
     )
+    eff_nh = neural_hawkes
+    if eff_nh is None and sc_timing is not None:
+        eff_nh = NeuralHawkesBundle.load()
+    nh_hazards = (
+        eff_nh.forecast_future_hazards(
+            sc_timing,
+            circuit=race.circuit,
+            current_lap=decision_lap,
+            total_laps=race.total_laps,
+            rainfall=1 if rainfall > 0 else 0,
+            prev_sc_count=prev_sc_count,
+            laps_since_last_sc=laps_since_sc_val,
+        )
+        if (sc_timing is not None and eff_nh is not None)
+        else []
+    )
     return SimInitialGrid(
         session_key=race.spec.session_key,
         year=race.spec.year,
@@ -1029,5 +1049,6 @@ def build_sim_grid_at_lap(
         viable_laps_dry=viable_dry,
         wetness_state=wetness_state,
         wet_trans_matrix=wet_mat,
+        neural_sc_lap_hazards=nh_hazards,
         cars=active_cars,
     )

@@ -52,6 +52,17 @@ from f1_core.ingest.schemas import (
 from f1_core.metrics import brier_score, ece_score
 from f1_core.models.live_registry import fit_expanded_v3_bundles
 from f1_core.models.neural_research_v2 import DEFAULT_SET_WEIGHTS, SetTransformerV2Bundle
+from f1_core.models.neural_research_v4 import (
+    DEFAULT_META_JSON,
+    DEFAULT_MID_GBDT_PKL,
+    DEFAULT_MID_WEIGHTS,
+    DEFAULT_PRE_GBDT_PKL,
+    DEFAULT_PRE_WEIGHTS,
+    PairwiseSetTransformerBundle,
+    build_v4_midrace_snapshot,
+    build_v4_prerace_snapshot,
+    extract_quali_weekend_telemetry,
+)
 from f1_core.models.overtake import OvertakeModelBundle
 from f1_core.models.pace_bayes import PriorParams
 from f1_core.models.practice import (
@@ -983,7 +994,7 @@ def run_race_outcome_benchmark(
     n_rollouts: int = 400,
     checkpoints: Sequence[float] = DEFAULT_CHECKPOINTS,
     include_prerace: bool = True,
-    use_causal_form: bool = True,
+    use_causal_form: bool = False,
     use_set_transformer: bool = True,
     splits: Sequence[SplitFilter] = ("holdout_2025", "reg_shift_2026"),
     require_pits: bool = True,
@@ -1013,7 +1024,31 @@ def run_race_outcome_benchmark(
         raise RuntimeError("Expanded v3 bundle missing overtake/sc components")
     models_json = serialize_sim_models_json(sim_models)
     form_snapshots = build_all_causal_form_snapshots(all_races) if use_causal_form else {}
-    set_bundle = SetTransformerV2Bundle.load(DEFAULT_SET_WEIGHTS) if use_set_transformer else None
+    set_v4_mid = (
+        PairwiseSetTransformerBundle.load(
+            DEFAULT_MID_WEIGHTS,
+            meta_path=DEFAULT_META_JSON,
+            meta_key="midrace",
+            gbdt_path=DEFAULT_MID_GBDT_PKL,
+        )
+        if use_set_transformer
+        else None
+    )
+    set_v4_pre = (
+        PairwiseSetTransformerBundle.load(
+            DEFAULT_PRE_WEIGHTS,
+            meta_path=DEFAULT_META_JSON,
+            meta_key="prerace",
+            gbdt_path=DEFAULT_PRE_GBDT_PKL,
+        )
+        if use_set_transformer
+        else None
+    )
+    set_bundle = (
+        SetTransformerV2Bundle.load(DEFAULT_SET_WEIGHTS)
+        if (use_set_transformer and set_v4_mid is None)
+        else None
+    )
 
     mid_cal = _fit_midrace_naive_calibrators(
         train_races=train_races,
@@ -1054,6 +1089,8 @@ def run_race_outcome_benchmark(
             winner_dn = next((dn for dn, rk in actual_order.items() if rk == 1), -1)
             code_map = {lp.driver_number: lp.driver_code for lp in race.laps}
             winner_code = code_map.get(winner_dn, str(winner_dn))
+            rdir = resolve_race_dir(race.spec, data_dir)
+            q_telem = extract_quali_weekend_telemetry(rdir)
 
             # --- Pre-Race Lap 0 ---
             if include_prerace and pre_cal is not None:
@@ -1083,8 +1120,50 @@ def run_race_outcome_benchmark(
                             else None
                         ),
                         models_json_override=models_json,
+                        neural_hawkes=sim_models.neural_hawkes,
+                        race_dir=rdir,
+                        include_pole_strategies=False,
                     )
                     rem_stops_0 = extract_actual_remaining_stops(race, 0)
+                    v4_pre_out: (
+                        tuple[
+                            list[int],
+                            np.ndarray,
+                            np.ndarray,
+                            np.ndarray,
+                            np.ndarray,
+                            np.ndarray,
+                            np.ndarray,
+                            np.ndarray,
+                        ]
+                        | None
+                    ) = None
+                    if set_v4_pre is not None and use_set_transformer:
+                        p_drvs, px_m, pe_m, ps_m, p_mk = build_v4_prerace_snapshot(
+                            pre_bundle.prerace_grid,
+                            pre_bundle,
+                            practice=practice,
+                            qualifying=quali,
+                            race_dir=rdir,
+                            sc_timing=sc_timing,
+                            neural_hawkes=sim_models.neural_hawkes,
+                            circuit_prerace_priors=sim_models.prerace_priors,
+                        )
+                        if p_drvs:
+                            pw_p, pp_p, pt_p, ep_p, es_p = set_v4_pre.predict_snapshot(
+                                px_m[None, ...], pe_m[None, ...], ps_m[None, ...], p_mk[None, ...]
+                            )
+                            v4_pre_out = (
+                                p_drvs,
+                                px_m[p_mk > 0.5],
+                                pw_p[0],
+                                pp_p[0],
+                                pt_p[0],
+                                ep_p[0],
+                                es_p[0],
+                                p_mk,
+                            )
+
                     raw_pw0 = np.array(
                         [df.prob_win for df in pre_bundle.driver_forecasts], dtype=float
                     )
@@ -1097,6 +1176,7 @@ def run_race_outcome_benchmark(
                     raw_ep0 = np.array(
                         [df.expected_finish_pos for df in pre_bundle.driver_forecasts], dtype=float
                     )
+                    raw_es0 = np.full(len(pre_bundle.driver_forecasts), 1.5, dtype=float)
                     if sim_cal is not None:
                         raw_pw0 = apply_win_calibration(
                             raw_pw0,
@@ -1135,6 +1215,40 @@ def run_race_outcome_benchmark(
                             raw_pk0 = (1.0 - b_h) * raw_pk0 + b_h * hk
                             raw_ep0 = (1.0 - b_h) * raw_ep0 + b_h * he
 
+                    if set_v4_pre is not None and v4_pre_out is not None:
+                        p_drvs, px_act, pw_p, pp_p, pt_p, ep_p, es_p, _ = v4_pre_out
+                        sim_ov0 = {
+                            df.driver_number: (
+                                float(raw_pw0[idx]),
+                                float(raw_pp0[idx]),
+                                float(raw_pk0[idx]),
+                                float(raw_ep0[idx]),
+                                float(raw_es0[idx]),
+                            )
+                            for idx, df in enumerate(pre_bundle.driver_forecasts)
+                        }
+                        blended0 = set_v4_pre.blend_with_sim(
+                            drv_ids=p_drvs,
+                            pw_model=pw_p,
+                            pp_model=pp_p,
+                            pt_model=pt_p,
+                            ep_model=ep_p,
+                            es_model=es_p,
+                            fc=pre_bundle,
+                            progress=0.0,
+                            x_active=px_act,
+                            sim_overrides=sim_ov0,
+                        )
+                        for idx, df in enumerate(pre_bundle.driver_forecasts):
+                            if df.driver_number in blended0:
+                                bw, bp, bt, be, bs = blended0[df.driver_number]
+                                raw_pw0[idx] = bw
+                                raw_pp0[idx] = bp
+                                raw_pk0[idx] = bt
+                                raw_ep0[idx] = be
+                                raw_es0[idx] = bs
+                        raw_pw0 = raw_pw0 / max(float(np.sum(raw_pw0)), 1e-12)
+
                     sim_cars_0: list[_CarPrediction] = []
                     for idx, df in enumerate(pre_bundle.driver_forecasts):
                         sim_cars_0.append(
@@ -1145,7 +1259,7 @@ def run_race_outcome_benchmark(
                                 prob_podium=float(raw_pp0[idx]),
                                 prob_points=float(raw_pk0[idx]),
                                 expected_finish_pos=float(raw_ep0[idx]),
-                                expected_stops_remaining=1.5,
+                                expected_stops_remaining=float(raw_es0[idx]),
                                 actual_finish_pos=actual_order.get(
                                     df.driver_number, len(actual_order) + 1
                                 ),
@@ -1231,6 +1345,8 @@ def run_race_outcome_benchmark(
                         dnf_hazard=dnf_b,
                         ml7_pace=sim_models.ml7_pace,
                         ml7_pace_blend=sim_cal.ml7_pace_blend if sim_cal is not None else 0.35,
+                        sc_timing=sc_timing,
+                        neural_hawkes=sim_models.neural_hawkes,
                     )
                 except ValueError:
                     continue
@@ -1271,11 +1387,60 @@ def run_race_outcome_benchmark(
                     [fc_by_dn[c.driver_number].expected_finish_pos for c in grid.cars],
                     dtype=float,
                 )
+                sim_raw_es = np.array(
+                    [fc_by_dn[c.driver_number].expected_stops_remaining for c in grid.cars],
+                    dtype=float,
+                )
+                v4_mid_out: (
+                    tuple[
+                        list[int],
+                        np.ndarray,
+                        np.ndarray,
+                        np.ndarray,
+                        np.ndarray,
+                        np.ndarray,
+                        np.ndarray,
+                    ]
+                    | None
+                ) = None
+                if set_v4_mid is not None and use_set_transformer:
+                    sc_fc_mid = sc_timing.forecast(
+                        circuit=race.circuit,
+                        current_lap=dec_lap,
+                        total_laps=race.total_laps,
+                        rainfall=grid.rainfall,
+                        prev_sc_count=grid.prev_sc_count,
+                        laps_since_last_sc=grid.laps_since_sc,
+                        neural_hawkes=sim_models.neural_hawkes,
+                    )
+                    m_drvs, mx_m, me_m, ms_m, m_mk = build_v4_midrace_snapshot(
+                        grid,
+                        fc,
+                        grid_pos_by_drv=lap1_pos,
+                        quali_gaps=q_gaps,
+                        quali_telem=q_telem,
+                        race_laps=race.laps,
+                        sc_next5_prob=float(sc_fc_mid.prob_next_5_laps),
+                        sc_rem_prob=float(sc_fc_mid.prob_any_remaining),
+                    )
+                    if m_drvs:
+                        pw_m, pp_m, pt_m, ep_m, es_m = set_v4_mid.predict_snapshot(
+                            mx_m[None, ...], me_m[None, ...], ms_m[None, ...], m_mk[None, ...]
+                        )
+                        v4_mid_out = (
+                            m_drvs,
+                            mx_m[m_mk > 0.5],
+                            pw_m[0],
+                            pp_m[0],
+                            pt_m[0],
+                            ep_m[0],
+                            es_m[0],
+                        )
                 set_preds = (
                     set_bundle.predict_from_live(
                         grid, fc, grid_pos_by_drv=lap1_pos, quali_gaps=q_gaps
                     )
-                    if set_bundle is not None
+                    if (set_bundle is not None and set_v4_mid is None)
                     else None
                 )
                 if sim_cal is not None:
@@ -1293,7 +1458,40 @@ def run_race_outcome_benchmark(
                         sim_raw_pw = sim_raw_pw / max(float(np.sum(sim_raw_pw)), 1e-12)
                     sim_raw_pp = apply_binary_temp(sim_raw_pp, temp=sim_cal.pod_prob_temp)
                     sim_raw_pk = apply_binary_temp(sim_raw_pk, temp=sim_cal.pts_prob_temp)
-                if set_preds is not None and use_set_transformer:
+                if set_v4_mid is not None and v4_mid_out is not None and use_set_transformer:
+                    m_drvs, mx_act, pw_m, pp_m, pt_m, ep_m, es_m = v4_mid_out
+                    sim_ov_m = {
+                        c.driver_number: (
+                            float(sim_raw_pw[i]),
+                            float(sim_raw_pp[i]),
+                            float(sim_raw_pk[i]),
+                            float(sim_raw_ep[i]),
+                            float(sim_raw_es[i]),
+                        )
+                        for i, c in enumerate(grid.cars)
+                    }
+                    blended_m = set_v4_mid.blend_with_sim(
+                        drv_ids=m_drvs,
+                        pw_model=pw_m,
+                        pp_model=pp_m,
+                        pt_model=pt_m,
+                        ep_model=ep_m,
+                        es_model=es_m,
+                        fc=fc,
+                        progress=lap_frac,
+                        x_active=mx_act,
+                        sim_overrides=sim_ov_m,
+                    )
+                    for idx, c in enumerate(grid.cars):
+                        if c.driver_number in blended_m:
+                            bw, bp, bt, be, bs = blended_m[c.driver_number]
+                            sim_raw_pw[idx] = bw
+                            sim_raw_pp[idx] = bp
+                            sim_raw_pk[idx] = bt
+                            sim_raw_ep[idx] = be
+                            sim_raw_es[idx] = bs
+                    sim_raw_pw = sim_raw_pw / max(float(np.sum(sim_raw_pw)), 1e-12)
+                elif set_preds is not None and use_set_transformer:
                     w_set = (
                         float(sim_cal.set_transformer_blend)
                         if (sim_cal is not None and sim_cal.set_transformer_blend > 0.0)
@@ -1323,7 +1521,6 @@ def run_race_outcome_benchmark(
                 for idx, car in enumerate(grid.cars):
                     fin = actual_order.get(car.driver_number, len(actual_order) + 1)
                     true_st = rem_stops.get(car.driver_number, 0)
-                    df_live = fc_by_dn[car.driver_number]
                     sim_cars.append(
                         _CarPrediction(
                             driver_number=car.driver_number,
@@ -1332,7 +1529,7 @@ def run_race_outcome_benchmark(
                             prob_podium=float(sim_raw_pp[idx]),
                             prob_points=float(sim_raw_pk[idx]),
                             expected_finish_pos=float(sim_raw_ep[idx]),
-                            expected_stops_remaining=df_live.expected_stops_remaining,
+                            expected_stops_remaining=float(sim_raw_es[idx]),
                             actual_finish_pos=fin,
                             actual_stops_remaining=true_st,
                         )
@@ -1519,6 +1716,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-rollouts", type=int, default=400)
     parser.add_argument("--checkpoints", type=float, nargs="+", default=list(DEFAULT_CHECKPOINTS))
     parser.add_argument("--no-prerace", action="store_true")
+    parser.add_argument("--causal-form", action="store_true")
     parser.add_argument("--no-causal-form", action="store_true")
     parser.add_argument("--no-set-transformer", action="store_true")
     parser.add_argument(
@@ -1546,7 +1744,7 @@ def main(argv: list[str] | None = None) -> int:
         n_rollouts=args.n_rollouts,
         checkpoints=args.checkpoints,
         include_prerace=not args.no_prerace,
-        use_causal_form=not args.no_causal_form,
+        use_causal_form=bool(args.causal_form) and not bool(args.no_causal_form),
         use_set_transformer=not args.no_set_transformer,
         splits=cast(Sequence[SplitFilter], args.splits),
         sim_cal=cal_obj,

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
+from scipy.special import erf
 from scipy.stats import norm
 from sklearn.model_selection import GroupKFold
 
@@ -59,6 +60,16 @@ def _sigmoid_np(x: np.ndarray) -> np.ndarray:
 
 def _softplus_np(x: np.ndarray) -> np.ndarray:
     return np.where(x > 20.0, x, np.log1p(np.exp(np.clip(x, -25.0, 20.0))))
+
+
+def _gelu_np(x: np.ndarray) -> np.ndarray:
+    return 0.5 * x * (1.0 + erf(x / math.sqrt(2.0)))
+
+
+def _layernorm_np(x: np.ndarray, w: np.ndarray, b: np.ndarray, eps: float = 1e-5) -> np.ndarray:
+    mu = np.mean(x, axis=-1, keepdims=True)
+    var = np.mean((x - mu) ** 2, axis=-1, keepdims=True)
+    return ((x - mu) / np.sqrt(var + eps)) * w + b
 
 
 @dataclass
@@ -171,19 +182,31 @@ class _StintSeqTracker:
 
 
 class ML7PaceBundle:
-    """Pure-NumPy multi-horizon ensemble inference engine for promoted ML-7 v3 weights."""
+    """Pure-NumPy multi-horizon ensemble inference engine for promoted ML-7 v3/v4 weights."""
 
     def __init__(self, weights_dict: dict[str, np.ndarray]) -> None:
         self.n_models = int(weights_dict["n_models"].item())
         self.ctx_mean = weights_dict["ctx_mean"].astype(np.float32)
         self.ctx_std = np.maximum(weights_dict["ctx_std"].astype(np.float32), 1e-4)
-        self.w = {k: v.astype(np.float32) for k, v in weights_dict.items()}
+        self.w = dict(weights_dict)
+        if "model_weights" in self.w:
+            mw = np.asarray(self.w["model_weights"], dtype=np.float32)
+            mw_sum = float(np.sum(mw))
+            self.model_weights = (
+                mw / mw_sum
+                if mw_sum > 1e-9
+                else np.full(self.n_models, 1.0 / max(self.n_models, 1), dtype=np.float32)
+            )
+        else:
+            self.model_weights = np.full(
+                self.n_models, 1.0 / max(self.n_models, 1), dtype=np.float32
+            )
 
     @classmethod
     def load(cls, path: Path = DEFAULT_WEIGHTS_PATH) -> ML7PaceBundle | None:
         if not path.is_file():
             return None
-        with np.load(path) as data:
+        with np.load(path, allow_pickle=False) as data:
             return cls({k: np.array(data[k]) for k in data.files})
 
     def _causal_conv1d(
@@ -229,7 +252,7 @@ class ML7PaceBundle:
             hs[:, t, :] = h
         return hs
 
-    def _predict_single(
+    def _predict_single_gru(
         self, idx: int, seq_x: np.ndarray, ctx: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
         p = f"m{idx}_"
@@ -240,12 +263,8 @@ class ML7PaceBundle:
             self._causal_conv1d(seq_x, self.w[f"{p}c2_w"], self.w[f"{p}c2_b"], dilation=2)
         )
         z = np.concatenate([c1, c2], axis=-1)
-        # Residual projection + LayerNorm
         res = z @ self.w[f"{p}proj_w"].T + self.w[f"{p}proj_b"]
-        zm = np.mean(res, axis=-1, keepdims=True)
-        zv = np.var(res, axis=-1, keepdims=True)
-        z_norm = (res - zm) / np.sqrt(zv + 1e-5)
-        z_in = z_norm * self.w[f"{p}ln_w"] + self.w[f"{p}ln_b"]
+        z_in = _layernorm_np(res, self.w[f"{p}ln_w"], self.w[f"{p}ln_b"])
 
         g1 = self._gru_layer(
             z_in,
@@ -275,6 +294,57 @@ class ML7PaceBundle:
         sigma = _softplus_np(out[:, 4:8]) + 0.12
         return mu, sigma
 
+    def _predict_single_transformer(
+        self, idx: int, seq_x: np.ndarray, ctx: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        p = f"m{idx}_"
+        h = seq_x @ self.w[f"{p}in_w"].T + self.w[f"{p}in_b"] + self.w[f"{p}pos"]
+        bsz, seq_t, d_m = h.shape
+        n_heads = 4
+        d_h = d_m // n_heads
+        causal_mask = np.triu(np.full((1, 1, seq_t, seq_t), -1e9, dtype=np.float32), k=1)
+
+        n_layers = int(self.w[f"{p}n_layers"].item()) if f"{p}n_layers" in self.w else 2
+        for l_idx in range(n_layers):
+            lp = f"{p}l{l_idx}_"
+            hn = _layernorm_np(h, self.w[f"{lp}ln1_w"], self.w[f"{lp}ln1_b"])
+            qkv = hn @ self.w[f"{lp}qkv_w"].T + self.w[f"{lp}qkv_b"]
+            q, k, v = qkv[..., :d_m], qkv[..., d_m : 2 * d_m], qkv[..., 2 * d_m :]
+            qh = np.transpose(q.reshape(bsz, seq_t, n_heads, d_h), (0, 2, 1, 3))
+            kh = np.transpose(k.reshape(bsz, seq_t, n_heads, d_h), (0, 2, 1, 3))
+            vh = np.transpose(v.reshape(bsz, seq_t, n_heads, d_h), (0, 2, 1, 3))
+            scores = (qh @ np.swapaxes(kh, -1, -2)) / math.sqrt(float(d_h)) + causal_mask
+            scores -= np.max(scores, axis=-1, keepdims=True)
+            ex = np.exp(scores)
+            attn_w = ex / np.maximum(np.sum(ex, axis=-1, keepdims=True), 1e-12)
+            ctx_a = np.transpose(attn_w @ vh, (0, 2, 1, 3)).reshape(bsz, seq_t, d_m)
+            attn_out = ctx_a @ self.w[f"{lp}out_w"].T + self.w[f"{lp}out_b"]
+            h = h + attn_out
+            hn2 = _layernorm_np(h, self.w[f"{lp}ln2_w"], self.w[f"{lp}ln2_b"])
+            ff1 = _gelu_np(hn2 @ self.w[f"{lp}f1_w"].T + self.w[f"{lp}f1_b"])
+            ff2 = ff1 @ self.w[f"{lp}f2_w"].T + self.w[f"{lp}f2_b"]
+            h = h + ff2
+
+        valid = seq_x[:, :, 0:1]
+        denom = np.maximum(np.sum(valid, axis=1), 1.0)
+        mean_h = np.sum(h * valid, axis=1) / denom
+        ctx_norm = (ctx - self.ctx_mean) / self.ctx_std
+        feat = np.concatenate([h[:, -1, :], mean_h, ctx_norm], axis=-1)
+        fc1 = _silu_np(feat @ self.w[f"{p}fc0_w"].T + self.w[f"{p}fc0_b"])
+        out = fc1 @ self.w[f"{p}fc3_w"].T + self.w[f"{p}fc3_b"]
+        mu = out[:, 0:4]
+        sigma = _softplus_np(out[:, 4:8]) + 0.12
+        return mu, sigma
+
+    def _predict_single(
+        self, idx: int, seq_x: np.ndarray, ctx: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        arch_key = f"m{idx}_is_tr"
+        is_tr = int(self.w[arch_key].item()) == 1 if arch_key in self.w else False
+        if is_tr:
+            return self._predict_single_transformer(idx, seq_x, ctx)
+        return self._predict_single_gru(idx, seq_x, ctx)
+
     def predict_batch(self, seq_x: np.ndarray, ctx: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return `(mu, sigma)` arrays of shape `(N, 4)` for horizons `(1, 3, 5, 10)`."""
         if len(seq_x) == 0:
@@ -285,9 +355,12 @@ class ML7PaceBundle:
             m_i, s_i = self._predict_single(idx, seq_x, ctx)
             mus.append(m_i)
             vars_list.append(s_i * s_i)
-        mu_ens = np.mean(mus, axis=0)
-        # Total predictive variance from mixture: E[sigma^2] + Var(mu)
-        var_ens = np.mean(vars_list, axis=0) + np.var(mus, axis=0)
+        w = self.model_weights[:, None, None]
+        mu_stack = np.stack(mus, axis=0)
+        var_stack = np.stack(vars_list, axis=0)
+        mu_ens = np.sum(w * mu_stack, axis=0)
+        # Mixture variance: E[sigma^2 + mu^2] - (E[mu])^2
+        var_ens = np.sum(w * (var_stack + mu_stack * mu_stack), axis=0) - mu_ens * mu_ens
         return mu_ens, np.sqrt(np.maximum(var_ens, 0.0144))
 
     def predict_one(self, seq_x: np.ndarray, ctx: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -609,6 +682,12 @@ def run_gpu_training_ml7_v3(
         ),
     }
 
+    oof_preds: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    hold_preds: dict[str, dict[str, list[np.ndarray]]] = {}
+    trained_full_models: dict[str, list[Any]] = {}
+    cm_full_saved = np.zeros((1, CTX_FEAT_DIM), dtype=np.float32)
+    cs_full_saved = np.ones((1, CTX_FEAT_DIM), dtype=np.float32)
+
     for arch in ("MultiScaleGRU", "Transformer"):
         oof_mu = np.zeros_like(y[sp == 0])
         oof_sd = np.ones_like(y[sp == 0])
@@ -621,17 +700,17 @@ def run_gpu_training_ml7_v3(
             loc = fd[tr_indices] == f_id
             oof_mu[loc] = mu_v
             oof_sd[loc] = sd_v
+        oof_preds[arch] = (oof_mu, oof_sd)
         rec_loc = yr[tr_indices] >= 2023
         sc_cv_all = _score_h5(sp == 0, oof_mu, oof_sd)
-        # Recent 2023-2024 CV score
         sub_rec = rec_loc & (ymask[sp == 0, 2] > 0.5)
         crps_2324 = round(
             _crps_gaussian_np(y[sp == 0, 2][sub_rec], oof_mu[sub_rec, 2], oof_sd[sub_rec, 2]),
             4,
         )
 
-        # Fit full <=2024 3-seed ensemble on MultiScaleGRU
-        seeds = (42, 77, 123) if arch == "MultiScaleGRU" else (42,)
+        # Fit full <=2024 ensemble: 3-seed MultiScaleGRU + 5-seed Transformer
+        seeds = (42, 77, 123) if arch == "MultiScaleGRU" else (42, 77, 123, 256, 512)
         mu25_l, var25_l, mu26_l, var26_l = [], [], [], []
         full_models: list[Any] = []
         cm_full = np.zeros((1, CTX_FEAT_DIM), dtype=np.float32)
@@ -645,10 +724,14 @@ def run_gpu_training_ml7_v3(
             var25_l.append(sd25_s * sd25_s)
             mu26_l.append(m26_s)
             var26_l.append(sd26_s * sd26_s)
+        cm_full_saved = cm_full
+        cs_full_saved = cs_full
+        trained_full_models[arch] = full_models
         mu25_e = np.mean(mu25_l, axis=0)
         sd25_e = np.sqrt(np.mean(var25_l, axis=0) + np.var(mu25_l, axis=0))
         mu26_e = np.mean(mu26_l, axis=0)
         sd26_e = np.sqrt(np.mean(var26_l, axis=0) + np.var(mu26_l, axis=0))
+        hold_preds[arch] = {"mu25": mu25_l, "var25": var25_l, "mu26": mu26_l, "var26": var26_l}
         sc_25 = _score_h5(m_25, mu25_e, sd25_e)
         sc_26 = _score_h5(m_26, mu26_e, sd26_e)
 
@@ -663,54 +746,154 @@ def run_gpu_training_ml7_v3(
         }
         print(f"  [{arch}] -> {results[arch]}", flush=True)
 
-        if arch == "MultiScaleGRU":
-            export_d: dict[str, np.ndarray] = {
-                "n_models": np.array(len(full_models), dtype=np.int32),
-                "ctx_mean": cm_full.reshape(-1).astype(np.float32),
-                "ctx_std": cs_full.reshape(-1).astype(np.float32),
-            }
-            for idx_m, mod in enumerate(full_models):
-                sd_m = {
-                    k: v.detach().cpu().numpy().astype(np.float32)
-                    for k, v in mod.state_dict().items()
-                }
-                p = f"m{idx_m}_"
-                export_d[f"{p}c1_w"] = sd_m["c1.conv.weight"]
-                export_d[f"{p}c1_b"] = sd_m["c1.conv.bias"]
-                export_d[f"{p}c2_w"] = sd_m["c2.conv.weight"]
-                export_d[f"{p}c2_b"] = sd_m["c2.conv.bias"]
-                export_d[f"{p}proj_w"] = sd_m["proj.weight"]
-                export_d[f"{p}proj_b"] = sd_m["proj.bias"]
-                export_d[f"{p}ln_w"] = sd_m["ln.weight"]
-                export_d[f"{p}ln_b"] = sd_m["ln.bias"]
-                export_d[f"{p}g1_wih"] = sd_m["g1.weight_ih_l0"]
-                export_d[f"{p}g1_whh"] = sd_m["g1.weight_hh_l0"]
-                export_d[f"{p}g1_bih"] = sd_m["g1.bias_ih_l0"]
-                export_d[f"{p}g1_bhh"] = sd_m["g1.bias_hh_l0"]
-                export_d[f"{p}g2_wih"] = sd_m["g2.weight_ih_l0"]
-                export_d[f"{p}g2_whh"] = sd_m["g2.weight_hh_l0"]
-                export_d[f"{p}g2_bih"] = sd_m["g2.bias_ih_l0"]
-                export_d[f"{p}g2_bhh"] = sd_m["g2.bias_hh_l0"]
-                export_d[f"{p}fc1_w"] = sd_m["fc1.weight"]
-                export_d[f"{p}fc1_b"] = sd_m["fc1.bias"]
-                export_d[f"{p}fc2_w"] = sd_m["fc2.weight"]
-                export_d[f"{p}fc2_b"] = sd_m["fc2.bias"]
-                export_d[f"{p}head_w"] = sd_m["head.weight"]
-                export_d[f"{p}head_b"] = sd_m["head.bias"]
+    # Select optimal Transformer vs MultiScaleGRU ensemble blend strictly on <=2024 OOF CRPS@5
+    gru_mu_oof, gru_sd_oof = oof_preds["MultiScaleGRU"]
+    tr_mu_oof, tr_sd_oof = oof_preds["Transformer"]
+    best_w_tr = 1.0
+    best_oof_crps = float("inf")
+    oof_h5_mask = ymask[sp == 0, 2] > 0.5
+    for w_tr in (0.0, 0.25, 0.5, 0.65, 0.75, 0.85, 1.0):
+        mu_mix = (1.0 - w_tr) * gru_mu_oof + w_tr * tr_mu_oof
+        v_mix = (
+            (1.0 - w_tr) * (gru_sd_oof**2 + gru_mu_oof**2)
+            + w_tr * (tr_sd_oof**2 + tr_mu_oof**2)
+            - mu_mix**2
+        )
+        sd_mix = np.sqrt(np.maximum(v_mix, 0.0144))
+        c_val = _crps_gaussian_np(
+            y[sp == 0, 2][oof_h5_mask], mu_mix[oof_h5_mask, 2], sd_mix[oof_h5_mask, 2]
+        )
+        if c_val < best_oof_crps:
+            best_oof_crps = c_val
+            best_w_tr = w_tr
 
-            out_weights.parent.mkdir(parents=True, exist_ok=True)
-            savez_fn = cast("Any", np.savez_compressed)
-            savez_fn(out_weights, **export_d)
-            # Verify pure-NumPy parity against PyTorch ensemble on 256 holdout sequences
-            bundle = ML7PaceBundle(export_d)
-            np_mu, np_sd = bundle.predict_batch(seq_x[m_25][:256], ctx[m_25][:256])
-            parity_mu = float(np.max(np.abs(np_mu - mu25_e[:256])))
-            parity_sd = float(np.max(np.abs(np_sd - sd25_e[:256])))
-            print(
-                f"Saved ML-7 v3 MultiScaleGRU ensemble -> {out_weights} "
-                f"(NumPy parity max_mu_diff={parity_mu:.2e}, max_sd_diff={parity_sd:.2e})",
-                flush=True,
-            )
+    mu_oof_b = (1.0 - best_w_tr) * gru_mu_oof + best_w_tr * tr_mu_oof
+    sd_oof_b = np.sqrt(
+        np.maximum(
+            (1.0 - best_w_tr) * (gru_sd_oof**2 + gru_mu_oof**2)
+            + best_w_tr * (tr_sd_oof**2 + tr_mu_oof**2)
+            - mu_oof_b**2,
+            0.0144,
+        )
+    )
+    sc_b_all = _score_h5(sp == 0, mu_oof_b, sd_oof_b)
+
+    # Export selected ensemble weights to pure NumPy
+    export_members: list[tuple[str, Any, float]] = []
+    gru_models = trained_full_models["MultiScaleGRU"]
+    tr_models = trained_full_models["Transformer"]
+    if best_w_tr < 0.999:
+        per_g = (1.0 - best_w_tr) / float(len(gru_models))
+        for m in gru_models:
+            export_members.append(("gru", m, per_g))
+    if best_w_tr > 0.001:
+        per_t = best_w_tr / float(len(tr_models))
+        for m in tr_models:
+            export_members.append(("transformer", m, per_t))
+
+    export_d: dict[str, np.ndarray] = {
+        "n_models": np.array(len(export_members), dtype=np.int32),
+        "model_weights": np.array([w for _, _, w in export_members], dtype=np.float32),
+        "ctx_mean": cm_full_saved.reshape(-1).astype(np.float32),
+        "ctx_std": cs_full_saved.reshape(-1).astype(np.float32),
+    }
+    for idx_m, (kind, mod, _) in enumerate(export_members):
+        sd_m = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in mod.state_dict().items()}
+        p = f"m{idx_m}_"
+        export_d[f"{p}is_tr"] = np.array(1 if kind == "transformer" else 0, dtype=np.int32)
+        if kind == "gru":
+            export_d[f"{p}c1_w"] = sd_m["c1.conv.weight"]
+            export_d[f"{p}c1_b"] = sd_m["c1.conv.bias"]
+            export_d[f"{p}c2_w"] = sd_m["c2.conv.weight"]
+            export_d[f"{p}c2_b"] = sd_m["c2.conv.bias"]
+            export_d[f"{p}proj_w"] = sd_m["proj.weight"]
+            export_d[f"{p}proj_b"] = sd_m["proj.bias"]
+            export_d[f"{p}ln_w"] = sd_m["ln.weight"]
+            export_d[f"{p}ln_b"] = sd_m["ln.bias"]
+            export_d[f"{p}g1_wih"] = sd_m["g1.weight_ih_l0"]
+            export_d[f"{p}g1_whh"] = sd_m["g1.weight_hh_l0"]
+            export_d[f"{p}g1_bih"] = sd_m["g1.bias_ih_l0"]
+            export_d[f"{p}g1_bhh"] = sd_m["g1.bias_hh_l0"]
+            export_d[f"{p}g2_wih"] = sd_m["g2.weight_ih_l0"]
+            export_d[f"{p}g2_whh"] = sd_m["g2.weight_hh_l0"]
+            export_d[f"{p}g2_bih"] = sd_m["g2.bias_ih_l0"]
+            export_d[f"{p}g2_bhh"] = sd_m["g2.bias_hh_l0"]
+            export_d[f"{p}fc1_w"] = sd_m["fc1.weight"]
+            export_d[f"{p}fc1_b"] = sd_m["fc1.bias"]
+            export_d[f"{p}fc2_w"] = sd_m["fc2.weight"]
+            export_d[f"{p}fc2_b"] = sd_m["fc2.bias"]
+            export_d[f"{p}head_w"] = sd_m["head.weight"]
+            export_d[f"{p}head_b"] = sd_m["head.bias"]
+        else:
+            export_d[f"{p}in_w"] = sd_m["in_proj.weight"]
+            export_d[f"{p}in_b"] = sd_m["in_proj.bias"]
+            export_d[f"{p}pos"] = sd_m["pos"]
+            export_d[f"{p}n_layers"] = np.array(2, dtype=np.int32)
+            for l_i in range(2):
+                lp = f"{p}l{l_i}_"
+                spfx = f"enc.layers.{l_i}."
+                export_d[f"{lp}ln1_w"] = sd_m[f"{spfx}norm1.weight"]
+                export_d[f"{lp}ln1_b"] = sd_m[f"{spfx}norm1.bias"]
+                export_d[f"{lp}qkv_w"] = sd_m[f"{spfx}self_attn.in_proj_weight"]
+                export_d[f"{lp}qkv_b"] = sd_m[f"{spfx}self_attn.in_proj_bias"]
+                export_d[f"{lp}out_w"] = sd_m[f"{spfx}self_attn.out_proj.weight"]
+                export_d[f"{lp}out_b"] = sd_m[f"{spfx}self_attn.out_proj.bias"]
+                export_d[f"{lp}ln2_w"] = sd_m[f"{spfx}norm2.weight"]
+                export_d[f"{lp}ln2_b"] = sd_m[f"{spfx}norm2.bias"]
+                export_d[f"{lp}f1_w"] = sd_m[f"{spfx}linear1.weight"]
+                export_d[f"{lp}f1_b"] = sd_m[f"{spfx}linear1.bias"]
+                export_d[f"{lp}f2_w"] = sd_m[f"{spfx}linear2.weight"]
+                export_d[f"{lp}f2_b"] = sd_m[f"{spfx}linear2.bias"]
+            export_d[f"{p}fc0_w"] = sd_m["fc.0.weight"]
+            export_d[f"{p}fc0_b"] = sd_m["fc.0.bias"]
+            export_d[f"{p}fc3_w"] = sd_m["fc.3.weight"]
+            export_d[f"{p}fc3_b"] = sd_m["fc.3.bias"]
+
+    out_weights.parent.mkdir(parents=True, exist_ok=True)
+    savez_fn = cast("Any", np.savez_compressed)
+    savez_fn(out_weights, **export_d)
+    bundle = ML7PaceBundle(export_d)
+    np_mu25, np_sd25 = bundle.predict_batch(seq_x[m_25], ctx[m_25])
+    np_mu26, np_sd26 = bundle.predict_batch(seq_x[m_26], ctx[m_26])
+    sc_b_25 = _score_h5(m_25, np_mu25, np_sd25)
+    sc_b_26 = _score_h5(m_26, np_mu26, np_sd26)
+
+    # Parity check on first 256 holdout sequences against PyTorch FP32 CPU ensemble
+    pt_mus, pt_vars = [], []
+    bx25 = torch.tensor(seq_x[m_25][:256], device="cpu")
+    bc25 = torch.tensor((ctx[m_25][:256] - cm_full_saved) / cs_full_saved, device="cpu")
+    with torch.no_grad():
+        for kind, mod, w_m in export_members:
+            _ = kind
+            mod_cpu = mod.to("cpu")
+            mod_cpu.eval()
+            pm_t, psd_t = mod_cpu(bx25, bc25)
+            pm_s = pm_t.numpy()
+            psd_s = psd_t.numpy()
+            mod.to(device)
+            pt_mus.append(w_m * pm_s)
+            pt_vars.append(w_m * (psd_s**2 + pm_s**2))
+    pt_mu_ens = np.sum(pt_mus, axis=0)
+    pt_sd_ens = np.sqrt(np.maximum(np.sum(pt_vars, axis=0) - pt_mu_ens**2, 0.0144))
+    parity_mu = float(np.max(np.abs(np_mu25[:256] - pt_mu_ens)))
+    parity_sd = float(np.max(np.abs(np_sd25[:256] - pt_sd_ens)))
+    results["Transformer_GRU_Blend"] = {
+        "w_transformer_oof": best_w_tr,
+        "cv_all_142_crps_h5": sc_b_all["crps_h5"],
+        "cv_all_142_mae_h5": sc_b_all["mae_h5"],
+        "h25_crps_h5": sc_b_25["crps_h5"],
+        "h25_mae_h5": sc_b_25["mae_h5"],
+        "h26_crps_h5": sc_b_26["crps_h5"],
+        "h26_mae_h5": sc_b_26["mae_h5"],
+    }
+    print(
+        f"Saved ML-7 v4 Ensemble (w_tr={best_w_tr}) -> {out_weights} "
+        f"(2025={sc_b_25['crps_h5']}, 2026={sc_b_26['crps_h5']}, "
+        f"NumPy parity mu={parity_mu:.2e}, sd={parity_sd:.2e})",
+        flush=True,
+    )
+    if parity_mu > 1e-4 or parity_sd > 1e-4:
+        raise RuntimeError(f"ML-7 v4 NumPy parity exceeded 1e-4: mu={parity_mu}, sd={parity_sd}")
 
     report: dict[str, object] = {
         "schema_version": "3.0.0",

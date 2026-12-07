@@ -49,6 +49,8 @@ pub struct SerializedHgbdt {
     pub baseline: Vec<f64>,
     pub classes: Vec<i32>,
     pub iterations: Vec<Vec<Vec<TreeNode>>>,
+    #[serde(default)]
+    pub strict_lt: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -163,12 +165,20 @@ pub struct SimSerializedModels {
     pub om1_cb: Option<BinaryPlattOblivious>,
     #[serde(default)]
     pub cliff_cb: Option<BinaryPlattOblivious>,
+    #[serde(default)]
+    pub pm2_xgb: Option<BinaryPlattHgbdt>,
+    #[serde(default)]
+    pub cm1_xgb: Option<MulticlassTempHgbdt>,
     #[serde(default = "default_one_f64")]
     pub pm2_cb_weight: f64,
     #[serde(default = "default_one_f64")]
     pub cm1_cb_weight: f64,
     #[serde(default = "default_one_f64")]
     pub om1_cb_weight: f64,
+    #[serde(default)]
+    pub pm2_xgb_weight: f64,
+    #[serde(default)]
+    pub cm1_xgb_weight: f64,
     #[serde(default)]
     pub db0: Option<ScalerLinearModel>,
     #[serde(default)]
@@ -184,51 +194,101 @@ pub struct SimSerializedModels {
 impl SimSerializedModels {
     #[inline]
     pub fn has_pit_model(&self) -> bool {
-        self.pm2_cb.is_some() || self.pm2.is_some()
+        self.pm2_cb.is_some() || self.pm2_xgb.is_some() || self.pm2.is_some()
     }
 
     #[inline]
     pub fn predict_pit_proba(&self, features: &[f64]) -> Option<f64> {
-        match (self.pm2_cb.as_ref(), self.pm2.as_ref()) {
-            (Some(cb), Some(hg)) => {
-                let w = self.pm2_cb_weight.clamp(0.0, 1.0);
-                if w >= 0.999 {
-                    Some(cb.predict_proba(features))
-                } else if w <= 0.001 {
-                    Some(hg.predict_proba(features))
-                } else {
-                    Some(w * cb.predict_proba(features) + (1.0 - w) * hg.predict_proba(features))
-                }
-            }
-            (Some(cb), None) => Some(cb.predict_proba(features)),
-            (None, Some(hg)) => Some(hg.predict_proba(features)),
-            (None, None) => None,
+        let has_cb = self.pm2_cb.is_some();
+        let has_xgb = self.pm2_xgb.is_some();
+        let has_hg = self.pm2.is_some();
+        if !has_cb && !has_xgb && !has_hg {
+            return None;
         }
+        let mut w_cb = if has_cb { self.pm2_cb_weight.clamp(0.0, 1.0) } else { 0.0 };
+        let mut w_xgb = if has_xgb { self.pm2_xgb_weight.clamp(0.0, 1.0) } else { 0.0 };
+        let w_hg = if has_hg { (1.0 - w_cb - w_xgb).max(0.0) } else { 0.0 };
+        let mut w_sum = w_cb + w_xgb + w_hg;
+        if w_sum <= 1e-9 {
+            if has_xgb && !has_hg && !has_cb {
+                w_xgb = 1.0;
+                w_sum = 1.0;
+            } else if has_cb && !has_hg {
+                w_cb = 1.0;
+                w_sum = 1.0;
+            } else {
+                return None;
+            }
+        }
+        let mut acc = 0.0_f64;
+        if w_cb > 1e-6 {
+            if let Some(cb) = self.pm2_cb.as_ref() {
+                acc += w_cb * cb.predict_proba(features);
+            }
+        }
+        if w_xgb > 1e-6 {
+            if let Some(xgb) = self.pm2_xgb.as_ref() {
+                acc += w_xgb * xgb.predict_proba(features);
+            }
+        }
+        if w_hg > 1e-6 {
+            if let Some(hg) = self.pm2.as_ref() {
+                acc += w_hg * hg.predict_proba(features);
+            }
+        }
+        Some((acc / w_sum).clamp(0.0, 1.0))
     }
 
     #[inline]
     pub fn predict_compound_probs(&self, features: &[f64]) -> Option<[f64; 3]> {
-        match (self.cm1_cb.as_ref(), self.cm1.as_ref()) {
-            (Some(cb), Some(hg)) => {
-                let w = self.cm1_cb_weight.clamp(0.0, 1.0);
-                if w >= 0.999 {
-                    Some(cb.predict_compound_probs(features))
-                } else if w <= 0.001 {
-                    Some(hg.predict_compound_probs(features))
-                } else {
-                    let pc = cb.predict_compound_probs(features);
-                    let ph = hg.predict_compound_probs(features);
-                    Some([
-                        w * pc[0] + (1.0 - w) * ph[0],
-                        w * pc[1] + (1.0 - w) * ph[1],
-                        w * pc[2] + (1.0 - w) * ph[2],
-                    ])
+        let has_cb = self.cm1_cb.is_some();
+        let has_xgb = self.cm1_xgb.is_some();
+        let has_hg = self.cm1.is_some();
+        if !has_cb && !has_xgb && !has_hg {
+            return None;
+        }
+        let mut w_cb = if has_cb { self.cm1_cb_weight.clamp(0.0, 1.0) } else { 0.0 };
+        let mut w_xgb = if has_xgb { self.cm1_xgb_weight.clamp(0.0, 1.0) } else { 0.0 };
+        let w_hg = if has_hg { (1.0 - w_cb - w_xgb).max(0.0) } else { 0.0 };
+        let mut w_sum = w_cb + w_xgb + w_hg;
+        if w_sum <= 1e-9 {
+            if has_xgb && !has_hg && !has_cb {
+                w_xgb = 1.0;
+                w_sum = 1.0;
+            } else if has_cb && !has_hg {
+                w_cb = 1.0;
+                w_sum = 1.0;
+            } else {
+                return None;
+            }
+        }
+        let mut acc = [0.0_f64; 3];
+        if w_cb > 1e-6 {
+            if let Some(cb) = self.cm1_cb.as_ref() {
+                let p = cb.predict_compound_probs(features);
+                for k in 0..3 {
+                    acc[k] += w_cb * p[k];
                 }
             }
-            (Some(cb), None) => Some(cb.predict_compound_probs(features)),
-            (None, Some(hg)) => Some(hg.predict_compound_probs(features)),
-            (None, None) => None,
         }
+        if w_xgb > 1e-6 {
+            if let Some(xgb) = self.cm1_xgb.as_ref() {
+                let p = xgb.predict_compound_probs(features);
+                for k in 0..3 {
+                    acc[k] += w_xgb * p[k];
+                }
+            }
+        }
+        if w_hg > 1e-6 {
+            if let Some(hg) = self.cm1.as_ref() {
+                let p = hg.predict_compound_probs(features);
+                for k in 0..3 {
+                    acc[k] += w_hg * p[k];
+                }
+            }
+        }
+        let inv = 1.0 / w_sum;
+        Some([acc[0] * inv, acc[1] * inv, acc[2] * inv])
     }
 
     #[inline]
@@ -252,7 +312,7 @@ impl SimSerializedModels {
 }
 
 #[inline]
-fn eval_tree(nodes: &[TreeNode], features: &[f64]) -> f64 {
+fn eval_tree(nodes: &[TreeNode], features: &[f64], strict_lt: bool) -> f64 {
     if nodes.is_empty() {
         return 0.0;
     }
@@ -266,6 +326,8 @@ fn eval_tree(nodes: &[TreeNode], features: &[f64]) -> f64 {
         let x = features.get(fi).copied().unwrap_or(f64::NAN);
         let go_left = if x.is_nan() {
             node.missing_left
+        } else if strict_lt {
+            (x as f32) < (node.threshold as f32)
         } else {
             x <= node.threshold
         };
@@ -363,9 +425,10 @@ impl MulticlassTempOblivious {
 impl BinaryPlattHgbdt {
     pub fn predict_proba(&self, features: &[f64]) -> f64 {
         let mut raw = self.gbdt.baseline.first().copied().unwrap_or(0.0);
+        let strict_lt = self.gbdt.strict_lt;
         for iter_trees in &self.gbdt.iterations {
             if let Some(tree) = iter_trees.first() {
-                raw += eval_tree(tree, features);
+                raw += eval_tree(tree, features, strict_lt);
             }
         }
         let p_raw = 1.0 / (1.0 + (-raw).exp());
@@ -379,9 +442,10 @@ impl MulticlassTempHgbdt {
         for k in 0..3 {
             raw[k] = self.gbdt.baseline.get(k).copied().unwrap_or(0.0);
         }
+        let strict_lt = self.gbdt.strict_lt;
         for iter_trees in &self.gbdt.iterations {
             for k in 0..iter_trees.len().min(3) {
-                raw[k] += eval_tree(&iter_trees[k], features);
+                raw[k] += eval_tree(&iter_trees[k], features, strict_lt);
             }
         }
         let max_raw = raw[0].max(raw[1]).max(raw[2]);

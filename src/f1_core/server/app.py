@@ -254,6 +254,7 @@ def create_app(
             pit_policy=models.pit_policy,
             sc_timing=models.sc_timing,
             ml7_bundle=models.ml7_bundle,
+            neural_hawkes=models.neural_hawkes,
         )
 
     def _find_spec(session_key: int) -> RaceSpec | None:
@@ -423,6 +424,8 @@ def create_app(
             rainfall=data.rainfall,
             n_rollouts=data.n_rollouts,
             seed=data.seed,
+            neural_hawkes=models.neural_hawkes,
+            prerace_set_v4=models.set_transformer_v4_pre,
         )
 
     @get("/api/sc-forecast", sync_to_thread=False)
@@ -444,6 +447,7 @@ def create_app(
             rainfall=1 if rainfall > 0 else 0,
             prev_sc_count=max(0, prev_sc_count),
             laps_since_last_sc=laps_since_last_sc,
+            neural_hawkes=models.neural_hawkes,
         )
 
     @post("/api/strategy/nash-duel", status_code=200, sync_to_thread=False)
@@ -618,7 +622,9 @@ def create_app(
             perturbation=pert,
         )
         live_models = _get_live_models()
-        if live_models.set_transformer is not None:
+        if live_models.set_transformer_v4_mid is not None:
+            fc = live_models.set_transformer_v4_mid.refine_forecast(data.grid, fc)
+        elif live_models.set_transformer is not None:
             fc = live_models.set_transformer.refine_forecast(data.grid, fc, blend_weight=0.5)
         return fc
 

@@ -368,3 +368,71 @@ def test_rust_catboost_oblivious_trees_match_python_within_1e6() -> None:
     assert float(np.max(np.abs(np.array(out["pm2"]) - py_p_bin))) < 1e-6
     assert float(np.max(np.abs(np.array(out["om1"]) - py_p_bin))) < 1e-6
     assert float(np.max(np.abs(np.array(out["cm1"]) - py_p_mc))) < 1e-6
+
+
+@pytest.mark.skipif(not is_rust_available(), reason="Optional Rust PyO3 wheel not built in CI")
+def test_rust_xgboost_trees_match_python_within_1e6() -> None:
+    """Serialized XGBoost binary & multiclass trees match Python within 1e-6."""
+    xgb_mod = pytest.importorskip("xgboost.sklearn")
+    import json
+
+    import f1_core_sim  # type: ignore[import-not-found]
+
+    from f1_core.models.serialize import export_xgboost_gbdt
+
+    rng = np.random.default_rng(19)
+    x_bin = rng.normal(size=(180, 11))
+    x_bin[:4, 0] = np.nan
+    y_bin = (np.nan_to_num(x_bin[:, 0], nan=0.0) + 0.5 * x_bin[:, 2] > 0.1).astype(int)
+    xgb_bin = xgb_mod.XGBClassifier(
+        max_depth=4,
+        n_estimators=20,
+        learning_rate=0.08,
+        reg_lambda=4.0,
+        subsample=0.85,
+        eval_metric="logloss",
+        random_state=42,
+        n_jobs=1,
+    )
+    xgb_bin.fit(x_bin, y_bin)
+
+    x_mc = rng.normal(size=(180, 17))
+    y_mc = rng.integers(0, 3, size=180)
+    xgb_mc = xgb_mod.XGBClassifier(
+        max_depth=4,
+        n_estimators=20,
+        learning_rate=0.08,
+        reg_lambda=4.0,
+        subsample=0.85,
+        eval_metric="mlogloss",
+        random_state=42,
+        n_jobs=1,
+    )
+    xgb_mc.fit(x_mc, y_mc)
+
+    payload = {
+        "schema_version": "1.0.0",
+        "pm2_xgb": {
+            "gbdt": export_xgboost_gbdt(xgb_bin, multiclass=False),
+            "logit_scale": 1.0,
+            "logit_bias": 0.0,
+        },
+        "cm1_xgb": {
+            "gbdt": export_xgboost_gbdt(xgb_mc, multiclass=True),
+            "temperature": 1.0,
+        },
+    }
+    x_probe_bin = x_bin[4:16]
+    rust_mod = cast(Any, f1_core_sim)
+    raw_probe = rust_mod.eval_models_probe_json(
+        json.dumps(payload),
+        json.dumps(x_probe_bin.tolist()),
+        json.dumps(x_mc[:12].tolist()),
+        json.dumps(x_probe_bin.tolist()),
+        json.dumps([[0.03, 0.0, 0.0]]),
+    )
+    out = json.loads(raw_probe)
+    py_p_bin = xgb_bin.predict_proba(x_probe_bin)[:, 1]
+    py_p_mc = xgb_mc.predict_proba(x_mc[:12])
+    assert float(np.max(np.abs(np.array(out["pm2"]) - py_p_bin))) < 1e-6
+    assert float(np.max(np.abs(np.array(out["cm1"]) - py_p_mc))) < 1e-6

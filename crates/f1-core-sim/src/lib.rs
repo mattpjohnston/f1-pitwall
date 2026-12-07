@@ -245,7 +245,7 @@ pub fn eval_models_probe(
     let x_sc: Vec<[f64; 3]> =
         serde_json::from_str(x_sc_json).map_err(|e| format!("Invalid x_sc: {e}"))?;
 
-    let pm2 = if models.pm2_cb.is_some() || models.pm2.is_some() {
+    let pm2 = if models.has_pit_model() {
         x_pit
             .iter()
             .map(|r| models.predict_pit_proba(r).unwrap_or(0.0))
@@ -253,7 +253,7 @@ pub fn eval_models_probe(
     } else {
         Vec::new()
     };
-    let cm1 = if models.cm1_cb.is_some() || models.cm1.is_some() {
+    let cm1 = if models.cm1_cb.is_some() || models.cm1_xgb.is_some() || models.cm1.is_some() {
         x_cm.iter()
             .map(|r| models.predict_compound_probs(r).unwrap_or([0.2, 0.35, 0.45]))
             .collect()

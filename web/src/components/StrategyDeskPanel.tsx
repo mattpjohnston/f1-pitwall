@@ -3,6 +3,8 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { compoundColor } from "../lib/format";
 import {
   computeCatchPassAndDefense,
+  computeContingencyStrategyTree,
+  computeDecisionAttribution,
   computePostRaceDebrief,
   computeTeammateDoubleStackAndPush,
   computeTyreDesk,
@@ -28,7 +30,7 @@ export interface StrategyDeskPanelProps {
   onSelectDriver: (dn: number) => void;
 }
 
-type DeskTab = "undercut" | "tyres" | "planner" | "debrief";
+type DeskTab = "undercut" | "contingency" | "tyres" | "planner" | "debrief";
 
 const s = stylex.create({
   panel: {
@@ -312,6 +314,26 @@ export function StrategyDeskPanel(props: StrategyDeskPanelProps) {
 
   const debrief = createMemo(() => computePostRaceDebrief(props.bundle));
 
+  const contingencyTree = createMemo(() =>
+    computeContingencyStrategyTree(
+      props.bundle,
+      props.currentLap,
+      props.targetDriverNumber,
+      activeRivalDn(),
+      nextComp(),
+    ),
+  );
+
+  const decisionAttribution = createMemo(() =>
+    computeDecisionAttribution(
+      props.bundle,
+      props.currentLap,
+      props.targetDriverNumber,
+      activeRivalDn(),
+      nextComp(),
+    ),
+  );
+
   return (
     <section
       id="strategy-workbench"
@@ -328,6 +350,7 @@ export function StrategyDeskPanel(props: StrategyDeskPanelProps) {
           {(
             [
               ["undercut", "Undercut & Battles"],
+              ["contingency", "Contingency Tree"],
               ["tyres", "Tyres & Stint Matrix"],
               ["planner", "Multi-Car Planner"],
               ["debrief", "Post-Race Debrief"],
@@ -465,7 +488,191 @@ export function StrategyDeskPanel(props: StrategyDeskPanelProps) {
         </div>
       </Show>
 
-      {/* TAB 2: TYRES & STINT MATRIX */}
+      {/* TAB 2: CONTINGENCY STRATEGY TREE & DECISION ATTRIBUTION */}
+      <Show when={activeTab() === "contingency"}>
+        <div
+          id="tab-contingency-tree"
+          style={{ display: "flex", "flex-direction": "column", gap: "14px" }}
+        >
+          <div {...stylex.attrs(s.grid2)}>
+            <For each={contingencyTree().plans}>
+              {(plan) => (
+                <div {...stylex.attrs(s.card)}>
+                  <span {...stylex.attrs(s.label)}>{plan.label}</span>
+                  <div {...stylex.attrs(s.bigVal)}>{plan.headline}</div>
+                  <div {...stylex.attrs(s.monoNote)}>
+                    Projected finish P{plan.projectedFinishPos} ·{" "}
+                    {plan.expectedPoints.toFixed(1)} expected pts · Rejoin P
+                    {plan.exitPos} ({plan.exitTraffic})
+                  </div>
+                  <div {...stylex.attrs(s.monoNote)}>{plan.rationale}</div>
+                </div>
+              )}
+            </For>
+          </div>
+
+          <div {...stylex.attrs(s.grid2)}>
+            <div {...stylex.attrs(s.card)}>
+              <span {...stylex.attrs(s.label)}>
+                Why {decisionAttribution().recommendation} is favored
+              </span>
+              <div {...stylex.attrs(s.bigVal)}>
+                {decisionAttribution().recommendation} (
+                {decisionAttribution().netGainPoints >= 0 ? "+" : ""}
+                {decisionAttribution().netGainPoints.toFixed(2)} pts /{" "}
+                {decisionAttribution().netGainSeconds >= 0 ? "+" : ""}
+                {decisionAttribution().netGainSeconds.toFixed(2)}s)
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  "flex-direction": "column",
+                  gap: "8px",
+                  "margin-top": "4px",
+                }}
+              >
+                <For each={decisionAttribution().drivers}>
+                  {(drv) => {
+                    const barPct = Math.min(
+                      100,
+                      Math.round(Math.abs(drv.deltaSeconds) * 20),
+                    );
+                    const isPos = drv.deltaSeconds >= 0;
+                    return (
+                      <div
+                        style={{
+                          display: "flex",
+                          "flex-direction": "column",
+                          gap: "3px",
+                        }}
+                      >
+                        <div
+                          {...stylex.attrs(s.monoNote)}
+                          style={{
+                            display: "flex",
+                            "justify-content": "space-between",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          <span>{drv.label}</span>
+                          <span
+                            style={{
+                              color: isPos ? "#00d084" : "#f5a623",
+                              "font-weight": 700,
+                            }}
+                          >
+                            {isPos ? "+" : ""}
+                            {drv.deltaSeconds.toFixed(2)}s (
+                            {drv.deltaPoints >= 0 ? "+" : ""}
+                            {drv.deltaPoints.toFixed(2)} pts)
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            height: "6px",
+                            "border-radius": "999px",
+                            "background-color": "rgba(255,255,255,0.08)",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: `${Math.max(6, barPct)}%`,
+                              height: "100%",
+                              "background-color": isPos ? "#00d084" : "#f5a623",
+                            }}
+                          />
+                        </div>
+                        <div
+                          {...stylex.attrs(s.monoNote)}
+                          style={{ "font-size": "11px" }}
+                        >
+                          {drv.summary}
+                        </div>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </div>
+
+            <div {...stylex.attrs(s.card)}>
+              <span {...stylex.attrs(s.label)}>
+                Safety Car, cover & crossover triggers
+              </span>
+              <div {...stylex.attrs(s.bigVal)}>
+                SC odds: {contingencyTree().scNext5ProbPct}% next 5L ·{" "}
+                {contingencyTree().scRemainingProbPct}% race
+              </div>
+              <div {...stylex.attrs(s.monoNote)}>
+                Full SC immediate box window:{" "}
+                {contingencyTree().scSweetSpotLaps
+                  ? `L${contingencyTree().scSweetSpotLaps![0]}–L${contingencyTree().scSweetSpotLaps![1]}`
+                  : "Hold track position"}
+                {" · "}VSC window:{" "}
+                {contingencyTree().vscSweetSpotLaps
+                  ? `L${contingencyTree().vscSweetSpotLaps![0]}–L${contingencyTree().vscSweetSpotLaps![1]}`
+                  : "Marginal"}
+              </div>
+              <div {...stylex.attrs(s.monoNote)}>
+                <strong>Cover rule:</strong>{" "}
+                {contingencyTree().coverTriggerRule}
+              </div>
+              <div {...stylex.attrs(s.monoNote)}>
+                <strong>Rain crossover:</strong>{" "}
+                {contingencyTree().wetCrossoverRule}
+              </div>
+              <div {...stylex.attrs(s.tableWrap)}>
+                <table {...stylex.attrs(s.table)}>
+                  <thead>
+                    <tr>
+                      <th {...stylex.attrs(s.th)}>Lap</th>
+                      <th {...stylex.attrs(s.th)}>Under SC</th>
+                      <th {...stylex.attrs(s.th)}>Under VSC</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={contingencyTree().triggerWindow.slice(0, 8)}>
+                      {(cell) => (
+                        <tr>
+                          <td {...stylex.attrs(s.td)}>L{cell.lap}</td>
+                          <td
+                            {...stylex.attrs(s.td)}
+                            style={{
+                              color:
+                                cell.scCall === "BOX NOW"
+                                  ? "#00d084"
+                                  : "#9298a6",
+                            }}
+                          >
+                            {cell.scCall} ({cell.scBoxDeltaPts >= 0 ? "+" : ""}
+                            {cell.scBoxDeltaPts.toFixed(1)} pts)
+                          </td>
+                          <td
+                            {...stylex.attrs(s.td)}
+                            style={{
+                              color:
+                                cell.vscCall === "BOX NOW"
+                                  ? "#00d084"
+                                  : "#9298a6",
+                            }}
+                          >
+                            {cell.vscCall} (
+                            {cell.vscBoxDeltaPts >= 0 ? "+" : ""}
+                            {cell.vscBoxDeltaPts.toFixed(1)} pts)
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      {/* TAB 3: TYRES & STINT MATRIX */}
       <Show when={activeTab() === "tyres"}>
         <div
           id="tab-tyre-matrix"

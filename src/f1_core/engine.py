@@ -34,7 +34,7 @@ from f1_core.models.pace_hybrid import (
     compute_hybrid_scale,
 )
 from f1_core.models.pit_policy import COMPOUND_VIABLE_LAPS, PitPolicyBundle, PitPolicyFeatures
-from f1_core.models.sc_timing import SCTimingModelBundle
+from f1_core.models.sc_timing import NeuralHawkesBundle, SCTimingModelBundle
 
 
 @dataclass
@@ -61,12 +61,14 @@ class StrategyEngine:
         pit_policy: PitPolicyBundle | None = None,
         sc_timing: SCTimingModelBundle | None = None,
         ml7_bundle: ML7PaceBundle | None = None,
+        neural_hawkes: NeuralHawkesBundle | None = None,
     ) -> None:
         self.priors = priors
         self.hybrid_bundle = hybrid_bundle
         self.pit_policy = pit_policy
         self.sc_timing = sc_timing
         self.ml7_bundle = ml7_bundle
+        self.neural_hawkes = neural_hawkes
         self.stream = CausalFeatureStream(priors, pooling_mode="team_adaptive")
         self._ml7_tracker = _StintSeqTracker(stream=self.stream) if ml7_bundle is not None else None
         self.penalties = CausalPenaltyTracker()
@@ -465,6 +467,7 @@ class StrategyEngine:
                 rainfall=self._rainfall,
                 prev_sc_count=self._prev_sc_count,
                 laps_since_last_sc=laps_since_sc,
+                neural_hawkes=self.neural_hawkes,
             )
             sc_next5 = sc_fc.prob_next_5_laps
             sc_rem = sc_fc.prob_any_remaining
