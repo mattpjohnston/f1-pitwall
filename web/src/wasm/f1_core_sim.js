@@ -2,6 +2,49 @@
 
 /**
  * @param {string} grid_json
+ * @param {string | null | undefined} pert_json
+ * @param {number} n_rollouts
+ * @param {number} seed
+ * @param {string | null} [models_json]
+ * @returns {string}
+ */
+export function forecast_live_field_json(grid_json, pert_json, n_rollouts, seed, models_json) {
+    let deferred7_0;
+    let deferred7_1;
+    try {
+        const val4 = +n_rollouts;
+        const val5 = +seed;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passStringToWasm0(grid_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(pert_json) ? 0 : passStringToWasm0(pert_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(models_json) ? 0 : passStringToWasm0(models_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.forecast_live_field_json(ptr0, len0, ptr1, len1, val4, val5, ptr2, len2);
+        var ptr6 = ret[0];
+        var len6 = ret[1];
+        if (ret[3]) {
+            ptr6 = 0; len6 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred7_0 = ptr6;
+        deferred7_1 = len6;
+        return getStringFromWasm0(ptr6, len6);
+    } finally {
+        wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
+    }
+}
+
+/**
+ * @param {string} grid_json
  * @param {string} action_json
  * @param {string | null | undefined} pert_json
  * @param {number} n_rollouts

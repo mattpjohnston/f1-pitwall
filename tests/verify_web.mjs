@@ -114,6 +114,24 @@ try {
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(SHOT_DIR, "apex-02-decision-console.png") });
 
+  // Verify during-race full 20-car Grand Prix winner & finish forecast
+  await page.locator("#live-race-forecast").scrollIntoViewIfNeeded();
+  await page.waitForSelector("#live-winner-headline", { timeout: 15000 });
+  await page.waitForSelector("#live-win-timeline-svg", { timeout: 10000 });
+  const liveRows = await page.locator("#live-forecast-table tbody tr").count();
+  if (liveRows < 20) {
+    errors.push(`LIVE_FORECAST_ROWS: expected 20 drivers in Engineer view, got ${liveRows}`);
+  }
+  await page.locator("#live-fc-sc-high").click();
+  await page.waitForFunction(
+    () =>
+      !(document.querySelector("#live-race-forecast")?.textContent?.includes("updating...") ?? true),
+    undefined,
+    { timeout: 15000 },
+  );
+  await checkNoTechLeaks("Route / Live Full GP Forecast");
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-10-live-gp-forecast.png") });
+
   // Verify real-time Safety Car Hawkes timing panel & live prior-SC toggle
   await page.locator("#sc-forecast-panel").scrollIntoViewIfNeeded();
   const scTextBefore = await page.locator("#sc-forecast-panel").innerText();
@@ -210,7 +228,7 @@ try {
     console.error(JSON.stringify({ ok: false, errors }, null, 2));
     process.exit(1);
   }
-  console.log(JSON.stringify({ ok: true, screenshots: 9, errors: [] }));
+  console.log(JSON.stringify({ ok: true, screenshots: 10, errors: [] }));
 } finally {
   server.kill("SIGTERM");
 }

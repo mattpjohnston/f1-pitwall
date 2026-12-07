@@ -1,12 +1,15 @@
 import type {
   DryCompound,
   JointStrategyOption,
+  LiveRaceFieldForecast,
+  LiveWinTimelinePoint,
   NashPitDuelResult,
   PitWindowRegretCurve,
   SimInitialGrid,
   SimPerturbation,
 } from "../types";
 import init, {
+  forecast_live_field_json,
   solve_nash_pit_duel_json,
   sweep_joint_strategies_json,
   sweep_pit_window_json,
@@ -45,7 +48,18 @@ export interface WasmNashDuelRequest {
   seed: number;
 }
 
-export type WasmWorkerRequest = WasmSweepRequest | WasmNashDuelRequest;
+export interface WasmLiveForecastRequest {
+  kind: "live_forecast";
+  requestId: number;
+  scenarioKey?: string;
+  grid: SimInitialGrid;
+  perturbation: SimPerturbation;
+  nRollouts: number;
+  seed: number;
+  checkpointGrids?: { lap: number; grid: SimInitialGrid; perturbation: SimPerturbation }[];
+}
+
+export type WasmWorkerRequest = WasmSweepRequest | WasmNashDuelRequest | WasmLiveForecastRequest;
 
 export interface WasmSweepResponse {
   kind: "sweep";
@@ -64,8 +78,17 @@ export interface WasmNashDuelResponse {
   duel: NashPitDuelResult;
 }
 
+export interface WasmLiveForecastResponse {
+  kind: "live_forecast";
+  requestId: number;
+  ok: true;
+  elapsedMs: number;
+  forecast: LiveRaceFieldForecast;
+  timeline: LiveWinTimelinePoint[];
+}
+
 export interface WasmSweepError {
-  kind: "sweep" | "nash_duel";
+  kind: "sweep" | "nash_duel" | "live_forecast";
   requestId: number;
   ok: false;
   error: string;
@@ -111,6 +134,56 @@ self.onmessage = async (ev: MessageEvent<WasmWorkerRequest>) => {
     const gridJson = getSerializedGrid(req.grid, req.scenarioKey);
     const pertJson = JSON.stringify(req.perturbation);
     const t0 = performance.now();
+
+    if (req.kind === "live_forecast") {
+      const fcJson = forecast_live_field_json(
+        gridJson,
+        pertJson,
+        req.nRollouts,
+        req.seed,
+        cachedModelsJson,
+      );
+      const forecast = JSON.parse(fcJson) as LiveRaceFieldForecast;
+      const timeline: LiveWinTimelinePoint[] = [];
+
+      if (req.checkpointGrids && req.checkpointGrids.length > 0) {
+        const cpRollouts = Math.min(140, Math.max(80, Math.floor(req.nRollouts / 2)));
+        for (const cp of req.checkpointGrids) {
+          const cpRaw = forecast_live_field_json(
+            JSON.stringify(cp.grid),
+            JSON.stringify(cp.perturbation),
+            cpRollouts,
+            req.seed,
+            cachedModelsJson,
+          );
+          const cpFc = JSON.parse(cpRaw) as LiveRaceFieldForecast;
+          const winProbs: Record<string, number> = {};
+          for (const d of cpFc.drivers) {
+            winProbs[d.driver_code] = d.prob_win;
+          }
+          timeline.push({ lap: cp.lap, winProbs });
+        }
+      }
+
+      const curWinProbs: Record<string, number> = {};
+      for (const d of forecast.drivers) {
+        curWinProbs[d.driver_code] = d.prob_win;
+      }
+      timeline.push({ lap: forecast.current_lap, winProbs: curWinProbs });
+
+      const elapsedMs = Math.round((performance.now() - t0) * 10) / 10;
+      forecast.runtime_ms = elapsedMs;
+      const msg: WasmLiveForecastResponse = {
+        kind: "live_forecast",
+        requestId: req.requestId,
+        ok: true,
+        elapsedMs,
+        forecast,
+        timeline,
+      };
+      self.postMessage(msg);
+      return;
+    }
 
     if (req.kind === "nash_duel") {
       const duelJson = solve_nash_pit_duel_json(

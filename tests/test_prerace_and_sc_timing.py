@@ -71,3 +71,22 @@ def test_server_prerace_and_sc_forecast_endpoints() -> None:
         )
         assert sim.status_code == 200
         assert sim.json()["n_rollouts"] == 100
+
+        # During-race full 20-car Grand Prix finish forecast endpoint
+        live_fc = client.post(
+            "/api/live/forecast",
+            json={
+                "grid": body["prerace_grid"],
+                "sc_hazard_multiplier": 1.25,
+                "n_rollouts": 200,
+                "seed": 42,
+            },
+        )
+        assert live_fc.status_code == 200
+        fc_body = live_fc.json()
+        assert len(fc_body["drivers"]) == 20
+        assert abs(sum(d["prob_win"] for d in fc_body["drivers"]) - 1.0) < 1e-6
+        assert abs(sum(d["prob_podium"] for d in fc_body["drivers"]) - 3.0) < 1e-6
+        assert abs(sum(d["prob_points"] for d in fc_body["drivers"]) - 10.0) < 1e-6
+        assert fc_body["projected_winner_code"] in {d["driver_code"] for d in fc_body["drivers"]}
+        assert "ML-1 Kalman pace" in fc_body["models_active"]

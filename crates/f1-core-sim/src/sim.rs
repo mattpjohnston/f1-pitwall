@@ -5,8 +5,9 @@ use rand_core::{RngCore, SeedableRng};
 
 use crate::models::SimSerializedModels;
 use crate::types::{
-    JointStrategyOption, NashDuelCell, NashPitDuelResult, PitWindowRegretCurve, SensitivityEntry,
-    SimInitialGrid, SimPerturbation, SimRolloutSummary, TargetPitAction, compound_code,
+    JointStrategyOption, LiveDriverForecast, LiveRaceFieldForecast, NashDuelCell,
+    NashPitDuelResult, PitWindowRegretCurve, SensitivityEntry, SimInitialGrid, SimPerturbation,
+    SimRolloutSummary, TargetPitAction, compound_code,
 };
 
 const FIA_POINTS: [f64; 10] = [25.0, 18.0, 15.0, 12.0, 10.0, 8.0, 6.0, 4.0, 2.0, 1.0];
@@ -216,6 +217,10 @@ struct RolloutMetrics {
     target_traffic_delay_s: Vec<f64>,
     target_sc_pit_discount: Vec<bool>,
     rival_cover_rate: Vec<bool>,
+    all_car_positions: Vec<usize>,
+    all_car_gaps_s: Vec<f64>,
+    all_car_stops_added: Vec<u16>,
+    rollout_had_sc: Vec<bool>,
 }
 
 fn points_for_rank(pos: usize) -> f64 {
@@ -293,6 +298,8 @@ fn run_coupled_rollouts_raw(
     allow_subsequent_stops: bool,
     horizon_end_lap: i32,
     pert: &SimPerturbation,
+    free_all_cars: bool,
+    collect_all_cars: bool,
 ) -> RolloutMetrics {
     let n_rollouts = crn.n_rollouts;
     let n_cars = crn.n_cars;
@@ -398,6 +405,25 @@ fn run_coupled_rollouts_raw(
     let mut target_traffic_delay_s = Vec::with_capacity(n_rollouts);
     let mut target_sc_pit_discount = Vec::with_capacity(n_rollouts);
     let mut rival_cover_rate = Vec::with_capacity(n_rollouts);
+    let mut all_car_positions = Vec::with_capacity(if collect_all_cars {
+        n_rollouts * n_cars
+    } else {
+        0
+    });
+    let mut all_car_gaps_s = Vec::with_capacity(if collect_all_cars {
+        n_rollouts * n_cars
+    } else {
+        0
+    });
+    let mut all_car_stops_added = Vec::with_capacity(if collect_all_cars {
+        n_rollouts * n_cars
+    } else {
+        0
+    });
+    let mut rollout_had_sc = Vec::with_capacity(if collect_all_cars { n_rollouts } else { 0 });
+    let mut stops_added_roll = vec![0_u16; n_cars];
+    let mut final_order: Vec<usize> = (0..n_cars).collect();
+    let mut final_ranks = vec![0_usize; n_cars];
 
     // Scratch buffers reused per rollout for cache locality and zero inner-loop heap allocations.
     let mut cum_time = vec![0.0_f64; n_cars];
@@ -474,6 +500,8 @@ fn run_coupled_rollouts_raw(
         let mut r_traffic_delay = 0.0_f64;
         let mut r_sc_disc = false;
         let mut r_covered = false;
+        let mut r_had_sc = false;
+        stops_added_roll.fill(0);
 
         for step in 0..n_laps {
             let ln = grid.decision_lap + 1 + (step as i32);
@@ -506,6 +534,9 @@ fn run_coupled_rollouts_raw(
             }
             let is_neut = neut_rem > 0;
             let is_sc = is_neut && neut_kind == 2;
+            if is_neut {
+                r_had_sc = true;
+            }
 
             // 2. Lap-start ordering and gaps.
             for (idx, item) in order.iter_mut().enumerate() {
@@ -545,13 +576,17 @@ fn run_coupled_rollouts_raw(
             }
 
             if laps_rem >= 2.0 {
-                let target_locked = if allow_subsequent_stops {
+                let target_locked = if free_all_cars {
+                    false
+                } else if allow_subsequent_stops {
                     (forced_pit_lap < 0 || ln <= forced_pit_lap + 5)
                         || (s2_lap > 0 && ln <= s2_lap + 5)
                 } else {
                     true
                 };
-                let rival_locked = if allow_subsequent_stops {
+                let rival_locked = if free_all_cars {
+                    false
+                } else if allow_subsequent_stops {
                     rival_pit_lap < 0 || ln <= rival_pit_lap + 5
                 } else {
                     true
@@ -941,6 +976,7 @@ fn run_coupled_rollouts_raw(
                     tyre_age[c_i] = 0.0;
                     stint_lap[c_i] = 1.0;
                     stint_num[c_i] += 1.0;
+                    stops_added_roll[c_i] = stops_added_roll[c_i].saturating_add(1);
                     last_pit[c_i] = ln;
                     has_pitted_ever[c_i] = true;
                     if new_c == 0 {
@@ -1027,6 +1063,27 @@ fn run_coupled_rollouts_raw(
         target_traffic_delay_s.push(r_traffic_delay);
         target_sc_pit_discount.push(r_sc_disc);
         rival_cover_rate.push(r_covered);
+
+        if collect_all_cars {
+            for (idx, slot) in final_order.iter_mut().enumerate() {
+                *slot = idx;
+            }
+            final_order.sort_unstable_by(|&a, &b| {
+                cum_time[a]
+                    .partial_cmp(&cum_time[b])
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.cmp(&b))
+            });
+            for (pos, &c_i) in final_order.iter().enumerate() {
+                final_ranks[c_i] = pos + 1;
+            }
+            for c_i in 0..n_cars {
+                all_car_positions.push(final_ranks[c_i]);
+                all_car_gaps_s.push((cum_time[c_i] - min_t).max(0.0));
+                all_car_stops_added.push(stops_added_roll[c_i]);
+            }
+            rollout_had_sc.push(r_had_sc);
+        }
     }
 
     RolloutMetrics {
@@ -1036,6 +1093,10 @@ fn run_coupled_rollouts_raw(
         target_traffic_delay_s,
         target_sc_pit_discount,
         rival_cover_rate,
+        all_car_positions,
+        all_car_gaps_s,
+        all_car_stops_added,
+        rollout_had_sc,
     }
 }
 
@@ -1143,6 +1204,8 @@ pub fn simulate_action(
         true,
         end_lap,
         pert,
+        false,
+        false,
     );
     Ok(summarize_metrics(grid, target_idx, action, end_lap, 0.0, &metrics))
 }
@@ -1206,7 +1269,8 @@ pub fn sweep_pit_window(
             };
             let comp_c = nc.as_deref().map(compound_code);
             let m = run_coupled_rollouts_raw(
-                grid, &crn, models, target_idx, pl, comp_c, None, None, true, end_lap, p,
+                grid, &crn, models, target_idx, pl, comp_c, None, None, true, end_lap, p, false,
+                false,
             );
             opts.push(summarize_metrics(grid, target_idx, &act, end_lap, 0.0, &m));
             pos_vecs.push(m.target_positions);
@@ -1477,6 +1541,8 @@ pub fn sweep_joint_strategies(
             false,
             end_lap,
             pert,
+            false,
+            false,
         );
         let nf = n_rollouts as f64;
         let sum_pos: f64 = metrics.target_positions.iter().map(|&p| p as f64).sum();
@@ -1599,6 +1665,8 @@ pub fn solve_nash_pit_duel(
                 true,
                 end_lap,
                 pert,
+                false,
+                false,
             );
             let mut sum_ego_pts = 0.0_f64;
             let mut sum_riv_pts = 0.0_f64;
@@ -1764,6 +1832,290 @@ pub fn solve_nash_pit_duel(
         cooperative_ego_lap: valid_cands[coop_best_i],
         cooperative_rival_lap: valid_cands[coop_best_j],
         cooperative_combined_points: coop_best_sum,
+    })
+}
+
+/// Real-time coupled 20-car Grand Prix outcome forecast from any mid-race lap to checkered flag.
+/// All 20 cars run autonomously under the fused ML suite (Kalman pace/wear posterior, ML-2A pit
+/// trigger, ML-2B compound choice, ML-3/SC-HAWKES Safety Car hazard, ML-4 overtaking, ML-5 traffic).
+pub fn forecast_live_field(
+    grid: &SimInitialGrid,
+    pert: &SimPerturbation,
+    models: Option<&SimSerializedModels>,
+    n_rollouts: usize,
+    seed: u64,
+) -> Result<LiveRaceFieldForecast, String> {
+    if n_rollouts == 0 {
+        return Err("n_rollouts must be >= 1".to_owned());
+    }
+    let n_cars = grid.cars.len();
+    if n_cars == 0 {
+        return Err("grid.cars must not be empty".to_owned());
+    }
+
+    let mut models_active = vec![
+        "ML-1 Kalman pace".to_owned(),
+        "SC-HAWKES timing".to_owned(),
+    ];
+    if let Some(m) = models {
+        if m.pm2.is_some() {
+            models_active.push("ML-2A pit trigger".to_owned());
+        }
+        if m.cm1.is_some() {
+            models_active.push("ML-2B compound".to_owned());
+        }
+        if m.om1.is_some() {
+            models_active.push("ML-4 overtaking".to_owned());
+        }
+        if m.db0.is_some() {
+            models_active.push("ML-5 traffic".to_owned());
+        }
+    }
+
+    // Current live track order & gaps at decision_lap.
+    let mut cur_order: Vec<usize> = (0..n_cars).collect();
+    cur_order.sort_unstable_by(|&a, &b| {
+        grid.cars[a]
+            .cum_time_s
+            .partial_cmp(&grid.cars[b].cum_time_s)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.cmp(&b))
+    });
+    let min_init_t = grid.cars[cur_order[0]].cum_time_s;
+    let leader_code = grid.cars[cur_order[0]].driver_code.clone();
+    let mut cur_pos = vec![1usize; n_cars];
+    for (p, &c_i) in cur_order.iter().enumerate() {
+        cur_pos[c_i] = p + 1;
+    }
+
+    let laps_remaining = (grid.total_laps - grid.decision_lap).max(0);
+
+    // Checkered flag (0 laps left): settle directly with unserved & FIA 2-compound penalties.
+    if laps_remaining == 0 {
+        let mut fin_times = Vec::with_capacity(n_cars);
+        for car in &grid.cars {
+            let used_two =
+                (car.used_soft as i32 + car.used_medium as i32 + car.used_hard as i32) >= 2;
+            let used_wet = car.used_wet_ever || compound_code(&car.compound) >= 3;
+            let dt_pen = if car.has_unserved_drive_through {
+                DRIVE_THROUGH_PENALTY_S
+            } else {
+                0.0
+            };
+            let comp_pen = if grid.rainfall == 0 && !used_two && !used_wet {
+                FIA_TWO_COMPOUND_PENALTY_S
+            } else {
+                0.0
+            };
+            fin_times.push(car.cum_time_s + car.unserved_penalty_s + dt_pen + comp_pen);
+        }
+        let mut fin_order: Vec<usize> = (0..n_cars).collect();
+        fin_order.sort_unstable_by(|&a, &b| {
+            fin_times[a]
+                .partial_cmp(&fin_times[b])
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(&b))
+        });
+        let min_fin = fin_times[fin_order[0]];
+        let mut drivers = Vec::with_capacity(n_cars);
+        for (idx, &c_i) in fin_order.iter().enumerate() {
+            let rank = idx + 1;
+            let car = &grid.cars[c_i];
+            let used_two =
+                (car.used_soft as i32 + car.used_medium as i32 + car.used_hard as i32) >= 2;
+            let used_wet = car.used_wet_ever || compound_code(&car.compound) >= 3;
+            let pw = if rank == 1 { 1.0 } else { 0.0 };
+            drivers.push(LiveDriverForecast {
+                driver_number: car.driver_number,
+                driver_code: car.driver_code.clone(),
+                team_name: car.team_name.clone(),
+                current_position: cur_pos[c_i],
+                current_gap_to_leader_s: (car.cum_time_s - min_init_t).max(0.0),
+                compound: car.compound.clone(),
+                tyre_age: car.tyre_age,
+                stops_completed: car.stops_completed,
+                needs_mandatory_stop: grid.rainfall == 0 && !used_two && !used_wet,
+                expected_finish_pos: rank as f64,
+                p10_finish_pos: rank as f64,
+                p50_finish_pos: rank as f64,
+                p90_finish_pos: rank as f64,
+                expected_points: points_for_rank(rank),
+                expected_gap_to_winner_s: (fin_times[c_i] - min_fin).max(0.0),
+                expected_stops_remaining: 0.0,
+                prob_win: pw,
+                prob_podium: if rank <= 3 { 1.0 } else { 0.0 },
+                prob_points: if rank <= 10 { 1.0 } else { 0.0 },
+                prob_win_green: pw,
+                prob_win_sc: pw,
+                position_delta_vs_now: (cur_pos[c_i] as f64) - (rank as f64),
+            });
+        }
+        let winner_code = drivers[0].driver_code.clone();
+        return Ok(LiveRaceFieldForecast {
+            session_key: grid.session_key,
+            year: grid.year,
+            circuit: grid.circuit.clone(),
+            current_lap: grid.decision_lap,
+            total_laps: grid.total_laps,
+            laps_remaining: 0,
+            n_rollouts,
+            runtime_ms: 0.0,
+            sc_rollout_rate: 0.0,
+            models_active,
+            leader_code,
+            projected_winner_code: winner_code,
+            projected_winner_prob: 1.0,
+            drivers,
+        });
+    }
+
+    let n_laps = laps_remaining as usize;
+    let crn = CrnWorkspace::sample(grid, n_rollouts, n_laps, seed, pert);
+    let metrics = run_coupled_rollouts_raw(
+        grid,
+        &crn,
+        models,
+        0,
+        None,
+        None,
+        None,
+        None,
+        true,
+        grid.total_laps,
+        pert,
+        true,
+        true,
+    );
+
+    let nf = n_rollouts as f64;
+    let n_sc_rolls = metrics.rollout_had_sc.iter().filter(|&&b| b).count();
+    let n_green_rolls = n_rollouts - n_sc_rolls;
+    let sc_rollout_rate = (n_sc_rolls as f64) / nf;
+
+    let mut drivers = Vec::with_capacity(n_cars);
+    let mut pos_buf = Vec::with_capacity(n_rollouts);
+
+    for c_i in 0..n_cars {
+        pos_buf.clear();
+        let mut sum_pos = 0.0_f64;
+        let mut sum_pts = 0.0_f64;
+        let mut sum_gap = 0.0_f64;
+        let mut sum_stops = 0.0_f64;
+        let mut n_win = 0usize;
+        let mut n_pod = 0usize;
+        let mut n_pts = 0usize;
+        let mut n_win_green = 0usize;
+        let mut n_win_sc = 0usize;
+
+        for r in 0..n_rollouts {
+            let idx = r * n_cars + c_i;
+            let rank = metrics.all_car_positions[idx];
+            let had_sc = metrics.rollout_had_sc[r];
+            pos_buf.push(rank as f64);
+            sum_pos += rank as f64;
+            sum_pts += points_for_rank(rank);
+            sum_gap += metrics.all_car_gaps_s[idx];
+            sum_stops += metrics.all_car_stops_added[idx] as f64;
+            if rank == 1 {
+                n_win += 1;
+                if had_sc {
+                    n_win_sc += 1;
+                } else {
+                    n_win_green += 1;
+                }
+            }
+            if rank <= 3 {
+                n_pod += 1;
+            }
+            if rank <= 10 {
+                n_pts += 1;
+            }
+        }
+        pos_buf.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+
+        let car = &grid.cars[c_i];
+        let used_two =
+            (car.used_soft as i32 + car.used_medium as i32 + car.used_hard as i32) >= 2;
+        let used_wet = car.used_wet_ever || compound_code(&car.compound) >= 3;
+        let prob_win = (n_win as f64) / nf;
+        let prob_win_green = if n_green_rolls > 0 {
+            (n_win_green as f64) / (n_green_rolls as f64)
+        } else {
+            prob_win
+        };
+        let prob_win_sc = if n_sc_rolls > 0 {
+            (n_win_sc as f64) / (n_sc_rolls as f64)
+        } else {
+            prob_win
+        };
+        let exp_pos = sum_pos / nf;
+
+        drivers.push(LiveDriverForecast {
+            driver_number: car.driver_number,
+            driver_code: car.driver_code.clone(),
+            team_name: car.team_name.clone(),
+            current_position: cur_pos[c_i],
+            current_gap_to_leader_s: (car.cum_time_s - min_init_t).max(0.0),
+            compound: car.compound.clone(),
+            tyre_age: car.tyre_age,
+            stops_completed: car.stops_completed,
+            needs_mandatory_stop: grid.rainfall == 0 && !used_two && !used_wet,
+            expected_finish_pos: exp_pos,
+            p10_finish_pos: percentile_sorted(&pos_buf, 10.0),
+            p50_finish_pos: percentile_sorted(&pos_buf, 50.0),
+            p90_finish_pos: percentile_sorted(&pos_buf, 90.0),
+            expected_points: sum_pts / nf,
+            expected_gap_to_winner_s: sum_gap / nf,
+            expected_stops_remaining: sum_stops / nf,
+            prob_win,
+            prob_podium: (n_pod as f64) / nf,
+            prob_points: (n_pts as f64) / nf,
+            prob_win_green,
+            prob_win_sc,
+            position_delta_vs_now: (cur_pos[c_i] as f64) - exp_pos,
+        });
+    }
+
+    drivers.sort_by(|a, b| {
+        a.expected_finish_pos
+            .partial_cmp(&b.expected_finish_pos)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                b.prob_win
+                    .partial_cmp(&a.prob_win)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
+    let winner = drivers
+        .iter()
+        .max_by(|a, b| {
+            a.prob_win
+                .partial_cmp(&b.prob_win)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    b.expected_finish_pos
+                        .partial_cmp(&a.expected_finish_pos)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        })
+        .unwrap_or(&drivers[0]);
+
+    Ok(LiveRaceFieldForecast {
+        session_key: grid.session_key,
+        year: grid.year,
+        circuit: grid.circuit.clone(),
+        current_lap: grid.decision_lap,
+        total_laps: grid.total_laps,
+        laps_remaining,
+        n_rollouts,
+        runtime_ms: 0.0,
+        sc_rollout_rate,
+        models_active,
+        leader_code,
+        projected_winner_code: winner.driver_code.clone(),
+        projected_winner_prob: winner.prob_win,
+        drivers,
     })
 }
 
@@ -1981,5 +2333,34 @@ mod tests {
         assert!((sq - 1.0).abs() < 1e-6);
         assert!(d1.same_team);
         assert!(d1.cooperative_combined_points > 0.0);
+    }
+
+    #[test]
+    fn live_field_forecast_conserves_probabilities_and_splits_sc() {
+        let grid = sample_grid(57, 15, 0);
+        let fc1 = forecast_live_field(&grid, &SimPerturbation::default(), None, 200, 42)
+            .expect("live field forecast ok");
+        let fc2 = forecast_live_field(&grid, &SimPerturbation::default(), None, 200, 42)
+            .expect("repeat live field forecast ok");
+        assert_eq!(fc1.drivers.len(), 20);
+        assert_eq!(fc1.projected_winner_code, fc2.projected_winner_code);
+        let sum_win: f64 = fc1.drivers.iter().map(|d| d.prob_win).sum();
+        let sum_pod: f64 = fc1.drivers.iter().map(|d| d.prob_podium).sum();
+        let sum_pts: f64 = fc1.drivers.iter().map(|d| d.prob_points).sum();
+        assert!((sum_win - 1.0).abs() < 1e-6);
+        assert!((sum_pod - 3.0).abs() < 1e-6);
+        assert!((sum_pts - 10.0).abs() < 1e-6);
+        for d in &fc1.drivers {
+            assert!(d.prob_win_green >= 0.0 && d.prob_win_green <= 1.0);
+            assert!(d.prob_win_sc >= 0.0 && d.prob_win_sc <= 1.0);
+            assert!(d.expected_stops_remaining >= 0.0);
+        }
+
+        // Checkered flag (0 laps remaining) settles cleanly to exact final classification
+        let final_grid = sample_grid(57, 57, 0);
+        let fin = forecast_live_field(&final_grid, &SimPerturbation::default(), None, 100, 42)
+            .expect("final lap forecast ok");
+        assert_eq!(fin.laps_remaining, 0);
+        assert!((fin.projected_winner_prob - 1.0).abs() < 1e-6);
     }
 }

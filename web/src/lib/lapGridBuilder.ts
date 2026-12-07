@@ -81,6 +81,29 @@ export function buildCausalGridAtLap(
     const rawBeta = car.deg_slope_mean ?? prior?.beta_mean ?? pooledSlope;
     const clampedBeta = Math.max(0.01, Math.min(0.28, rawBeta));
 
+    // Preserve compound offset parity when a car pits onto a different compound after decision_lap,
+    // and gently blend live ML-1 green-flag pace updates without letting SC/out-laps corrupt alpha.
+    const priorComp = (prior?.compound ?? comp).toUpperCase();
+    const priorCompOff = base.compound_offset_vs_medium[priorComp] ?? 0;
+    const currCompOff = base.compound_offset_vs_medium[comp] ?? 0;
+    let alphaMean = (prior?.alpha_mean ?? refLapS) + (currCompOff - priorCompOff);
+    if (
+      currentFrame.track_status === "GREEN" &&
+      car.pred_lap_h1_s !== null &&
+      car.pred_lap_h1_s > 55 &&
+      car.pred_lap_h1_s < 160 &&
+      car.tyre_age >= 2
+    ) {
+      const impliedAlpha =
+        car.pred_lap_h1_s +
+        base.fuel_burn_s_per_lap * (currentFrame.lap_number + 1) -
+        clampedBeta * (car.tyre_age + 1);
+      const resid = impliedAlpha - alphaMean;
+      if (Math.abs(resid) < 3.0) {
+        alphaMean += 0.25 * Math.max(-0.45, Math.min(0.45, resid));
+      }
+    }
+
     return {
       driver_number: car.driver_number,
       driver_code: car.driver_code,
@@ -96,7 +119,7 @@ export function buildCausalGridAtLap(
       used_hard: used.has("HARD"),
       used_wet_ever: used.has("INTERMEDIATE") || used.has("WET"),
       start_compound: prior?.start_compound ?? comp,
-      alpha_mean: prior?.alpha_mean ?? refLapS,
+      alpha_mean: alphaMean,
       alpha_std: prior?.alpha_std ?? 0.45,
       beta_mean: clampedBeta,
       beta_std: prior?.beta_std ?? 0.025,

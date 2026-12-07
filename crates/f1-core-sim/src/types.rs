@@ -249,6 +249,50 @@ pub struct NashPitDuelResult {
     pub cooperative_combined_points: f64,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct LiveDriverForecast {
+    pub driver_number: u16,
+    pub driver_code: String,
+    pub team_name: String,
+    pub current_position: usize,
+    pub current_gap_to_leader_s: f64,
+    pub compound: String,
+    pub tyre_age: i32,
+    pub stops_completed: i32,
+    pub needs_mandatory_stop: bool,
+    pub expected_finish_pos: f64,
+    pub p10_finish_pos: f64,
+    pub p50_finish_pos: f64,
+    pub p90_finish_pos: f64,
+    pub expected_points: f64,
+    pub expected_gap_to_winner_s: f64,
+    pub expected_stops_remaining: f64,
+    pub prob_win: f64,
+    pub prob_podium: f64,
+    pub prob_points: f64,
+    pub prob_win_green: f64,
+    pub prob_win_sc: f64,
+    pub position_delta_vs_now: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct LiveRaceFieldForecast {
+    pub session_key: i64,
+    pub year: i32,
+    pub circuit: String,
+    pub current_lap: i32,
+    pub total_laps: i32,
+    pub laps_remaining: i32,
+    pub n_rollouts: usize,
+    pub runtime_ms: f64,
+    pub sc_rollout_rate: f64,
+    pub models_active: Vec<String>,
+    pub leader_code: String,
+    pub projected_winner_code: String,
+    pub projected_winner_prob: f64,
+    pub drivers: Vec<LiveDriverForecast>,
+}
+
 pub fn compound_code(name: &str) -> i32 {
     match name.to_ascii_uppercase().as_str() {
         "SOFT" => 0,

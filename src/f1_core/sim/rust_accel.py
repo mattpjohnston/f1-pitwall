@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import time
 from typing import Protocol, cast
 
 from pydantic import TypeAdapter
@@ -12,6 +13,7 @@ from f1_core.models.pit_policy import DryCompound
 from f1_core.models.serialize import serialize_sim_models_json
 from f1_core.sim.grid import (
     JointStrategyOption,
+    LiveRaceFieldForecast,
     NashPitDuelResult,
     PitWindowRegretCurve,
     SimInitialGrid,
@@ -73,6 +75,15 @@ class _RustSimModule(Protocol):
         next_compound: str,
         pert_json: str | None = None,
         n_rollouts: int = 200,
+        seed: int = 42,
+        models_json: str | None = None,
+    ) -> str: ...
+
+    def forecast_live_field_json(
+        self,
+        grid_json: str,
+        pert_json: str | None = None,
+        n_rollouts: int = 400,
         seed: int = 42,
         models_json: str | None = None,
     ) -> str: ...
@@ -264,3 +275,31 @@ def solve_nash_pit_duel_rust(
         models_json=_models_to_json(models),
     )
     return NashPitDuelResult.model_validate_json(raw)
+
+
+def forecast_live_field_rust(
+    grid: SimInitialGrid,
+    *,
+    models: SimModelBundle | None = None,
+    models_json_override: str | None = None,
+    n_rollouts: int = 400,
+    seed: int = 42,
+    perturbation: SimPerturbation | None = None,
+) -> LiveRaceFieldForecast:
+    """Run coupled 20-car mid-race full Grand Prix win & finish forecast in native Rust."""
+    mod = _load_rust_module()
+    if mod is None:
+        raise RuntimeError("f1_core_sim native extension is not built/installed")
+    t0 = time.perf_counter()
+    raw = mod.forecast_live_field_json(
+        grid.model_dump_json(),
+        pert_json=_pert_to_json(perturbation),
+        n_rollouts=n_rollouts,
+        seed=seed,
+        models_json=models_json_override
+        if models_json_override is not None
+        else _models_to_json(models),
+    )
+    dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    fc = LiveRaceFieldForecast.model_validate_json(raw)
+    return fc.model_copy(update={"runtime_ms": dt_ms})

@@ -1,6 +1,8 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function forecast_live_field_json(grid_json: string, pert_json: string | null | undefined, n_rollouts: number, seed: number, models_json?: string | null): string;
+
 export function simulate_action_json(grid_json: string, action_json: string, pert_json: string | null | undefined, n_rollouts: number, seed: number, models_json?: string | null): string;
 
 export function solve_nash_pit_duel_json(grid_json: string, ego_driver_number: number, rival_driver_number: number, candidate_laps_json: string, next_compound: string, pert_json: string | null | undefined, n_rollouts: number, seed: number, models_json?: string | null): string;
@@ -13,6 +15,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly forecast_live_field_json: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly simulate_action_json: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly solve_nash_pit_duel_json: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly sweep_joint_strategies_json: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number) => [number, number, number, number];

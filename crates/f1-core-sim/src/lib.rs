@@ -4,7 +4,8 @@ pub mod types;
 
 use crate::models::SimSerializedModels;
 use crate::sim::{
-    simulate_action, solve_nash_pit_duel, sweep_joint_strategies, sweep_pit_window,
+    forecast_live_field, simulate_action, solve_nash_pit_duel, sweep_joint_strategies,
+    sweep_pit_window,
 };
 use crate::types::{SimInitialGrid, SimPerturbation, TargetPitAction};
 
@@ -168,6 +169,26 @@ pub fn run_nash_pit_duel_json(
     serde_json::to_string(&res).map_err(|e| format!("Serialize error: {e}"))
 }
 
+pub fn run_forecast_live_field_json(
+    grid_json: &str,
+    pert_json: Option<&str>,
+    n_rollouts: usize,
+    seed: u64,
+    models_json: Option<&str>,
+) -> Result<String, String> {
+    let grid: SimInitialGrid =
+        serde_json::from_str(grid_json).map_err(|e| format!("Invalid grid JSON: {e}"))?;
+    let pert: SimPerturbation = match pert_json {
+        Some(s) if !s.trim().is_empty() => {
+            serde_json::from_str(s).map_err(|e| format!("Invalid perturbation JSON: {e}"))?
+        }
+        _ => SimPerturbation::default(),
+    };
+    let models = parse_models(models_json)?;
+    let fc = forecast_live_field(&grid, &pert, models.as_ref(), n_rollouts, seed)?;
+    serde_json::to_string(&fc).map_err(|e| format!("Serialize error: {e}"))
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 struct ModelProbeOut {
     pm2: Vec<f64>,
@@ -236,8 +257,8 @@ mod py_bindings {
     use pyo3::prelude::*;
 
     use crate::{
-        eval_models_probe, run_action_json, run_nash_pit_duel_json, run_sweep_joint_json,
-        run_sweep_pit_json,
+        eval_models_probe, run_action_json, run_forecast_live_field_json, run_nash_pit_duel_json,
+        run_sweep_joint_json, run_sweep_pit_json,
     };
 
     #[pyfunction]
@@ -353,12 +374,26 @@ mod py_bindings {
         .map_err(PyValueError::new_err)
     }
 
+    #[pyfunction]
+    #[pyo3(signature = (grid_json, pert_json=None, n_rollouts=400, seed=42, models_json=None))]
+    fn forecast_live_field_json(
+        grid_json: &str,
+        pert_json: Option<&str>,
+        n_rollouts: usize,
+        seed: u64,
+        models_json: Option<&str>,
+    ) -> PyResult<String> {
+        run_forecast_live_field_json(grid_json, pert_json, n_rollouts, seed, models_json)
+            .map_err(PyValueError::new_err)
+    }
+
     #[pymodule]
     fn f1_core_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(simulate_action_json, m)?)?;
         m.add_function(wrap_pyfunction!(sweep_pit_window_json, m)?)?;
         m.add_function(wrap_pyfunction!(sweep_joint_strategies_json, m)?)?;
         m.add_function(wrap_pyfunction!(solve_nash_pit_duel_json, m)?)?;
+        m.add_function(wrap_pyfunction!(forecast_live_field_json, m)?)?;
         m.add_function(wrap_pyfunction!(eval_models_probe_json, m)?)?;
         Ok(())
     }
@@ -369,7 +404,8 @@ mod wasm_bindings {
     use wasm_bindgen::prelude::*;
 
     use crate::{
-        run_action_json, run_nash_pit_duel_json, run_sweep_joint_json, run_sweep_pit_json,
+        run_action_json, run_forecast_live_field_json, run_nash_pit_duel_json,
+        run_sweep_joint_json, run_sweep_pit_json,
     };
 
     #[wasm_bindgen]
@@ -468,6 +504,24 @@ mod wasm_bindings {
             rival_driver_number,
             candidate_laps_json,
             next_compound,
+            pert_json.as_deref(),
+            n_rollouts,
+            u64::from(seed),
+            models_json.as_deref(),
+        )
+        .map_err(|e| JsValue::from_str(&e))
+    }
+
+    #[wasm_bindgen]
+    pub fn forecast_live_field_json(
+        grid_json: &str,
+        pert_json: Option<String>,
+        n_rollouts: usize,
+        seed: u32,
+        models_json: Option<String>,
+    ) -> Result<String, JsValue> {
+        run_forecast_live_field_json(
+            grid_json,
             pert_json.as_deref(),
             n_rollouts,
             u64::from(seed),

@@ -40,6 +40,7 @@ import type {
   WeekendSessionKind,
 } from "../types";
 import { AppShellNav } from "./AppShellNav";
+import { LiveRaceForecastPanel } from "./LiveRaceForecastPanel";
 import { LiveWasmSandbox } from "./LiveWasmSandbox";
 import { NashDuelPanel } from "./NashDuelPanel";
 import { PracticeDesk } from "./PracticeDesk";
@@ -1718,6 +1719,17 @@ export function PitWallWorkspace() {
                   setRejoinDelayS(delay);
                 }}
                 onJumpToLap={(lap) => setLapNumber(Math.min(lap, effectiveMaxLap()))}
+              />
+
+              <LiveRaceForecastPanel
+                bundle={b()}
+                scModel={scTimingModel()}
+                currentLap={safeLapNumber()}
+                activeScenario={activeScenario()}
+                viewMode={viewMode()}
+                targetDriverNumber={activeDriverNum()}
+                onSelectDriver={(dn) => setFocusedDriver(dn)}
+                onSwitchEngineer={() => setViewMode("engineer")}
               />
 
               <SafetyCarForecastPanel

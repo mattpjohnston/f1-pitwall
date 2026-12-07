@@ -260,6 +260,56 @@ class NashPitDuelResult(BaseModel):
     cooperative_combined_points: float
 
 
+class LiveDriverForecast(BaseModel):
+    """Per-driver live Grand Prix finish distribution from a coupled 20-car rollout."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    driver_number: int = Field(ge=1, le=99)
+    driver_code: str = Field(min_length=1)
+    team_name: str = Field(min_length=1)
+    current_position: int = Field(ge=1, le=25)
+    current_gap_to_leader_s: float = Field(ge=0.0, allow_inf_nan=False)
+    compound: str = Field(min_length=1)
+    tyre_age: int = Field(ge=0)
+    stops_completed: int = Field(ge=0)
+    needs_mandatory_stop: bool
+    expected_finish_pos: float = Field(ge=1.0, le=25.0, allow_inf_nan=False)
+    p10_finish_pos: float = Field(ge=1.0, le=25.0, allow_inf_nan=False)
+    p50_finish_pos: float = Field(ge=1.0, le=25.0, allow_inf_nan=False)
+    p90_finish_pos: float = Field(ge=1.0, le=25.0, allow_inf_nan=False)
+    expected_points: float = Field(ge=0.0, le=25.0, allow_inf_nan=False)
+    expected_gap_to_winner_s: float = Field(ge=0.0, allow_inf_nan=False)
+    expected_stops_remaining: float = Field(ge=0.0, allow_inf_nan=False)
+    prob_win: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    prob_podium: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    prob_points: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    prob_win_green: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    prob_win_sc: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    position_delta_vs_now: float = Field(allow_inf_nan=False)
+
+
+class LiveRaceFieldForecast(BaseModel):
+    """Real-time full 20-car Grand Prix finish forecast fusing all causal ML models."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    session_key: int
+    year: int
+    circuit: str
+    current_lap: int
+    total_laps: int
+    laps_remaining: int = Field(ge=0)
+    n_rollouts: int = Field(ge=1)
+    runtime_ms: float = Field(ge=0.0, allow_inf_nan=False)
+    sc_rollout_rate: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    models_active: list[str]
+    leader_code: str
+    projected_winner_code: str
+    projected_winner_prob: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    drivers: list[LiveDriverForecast]
+
+
 @dataclass(frozen=True)
 class SimModelBundle:
     """Optional fitted ML bundles wired into coupled 20-car rollouts."""

@@ -45,9 +45,19 @@ from f1_core.server.copilot import (
     CopilotResponse,
     run_pitwall_copilot,
 )
-from f1_core.sim.grid import NashPitDuelResult, PitWindowRegretCurve, SimInitialGrid
+from f1_core.sim.grid import (
+    LiveRaceFieldForecast,
+    NashPitDuelResult,
+    PitWindowRegretCurve,
+    SimInitialGrid,
+    SimPerturbation,
+)
 from f1_core.sim.prerace import PreRaceSimulationBundle, simulate_prerace_full_gp
-from f1_core.sim.rust_accel import solve_nash_pit_duel_rust, sweep_pit_window_rust
+from f1_core.sim.rust_accel import (
+    forecast_live_field_rust,
+    solve_nash_pit_duel_rust,
+    sweep_pit_window_rust,
+)
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 DEFAULT_WEB_DIR = Path(__file__).resolve().parents[3] / "web"
@@ -111,6 +121,17 @@ class LiveScenarioRequest(BaseModel):
     rival_driver_number: int | None = Field(default=None, ge=1, le=99)
     next_compound: DryCompound = "HARD"
     n_rollouts: int = Field(default=200, ge=40, le=600)
+    seed: int = Field(default=42, ge=0)
+
+
+class LiveFieldForecastRequest(BaseModel):
+    """Request payload for real-time mid-race full 20-car Grand Prix finish simulation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    grid: SimInitialGrid
+    sc_hazard_multiplier: float = Field(default=1.0, ge=0.0, le=5.0)
+    n_rollouts: int = Field(default=400, ge=40, le=1000)
     seed: int = Field(default=42, ge=0)
 
 
@@ -578,6 +599,24 @@ def create_app(
             regret_curve=curve,
         )
 
+    @post("/api/live/forecast", status_code=200, sync_to_thread=False)
+    def post_live_field_forecast(
+        data: JSONBody[LiveFieldForecastRequest],
+    ) -> LiveRaceFieldForecast:
+        """Simulate the remaining laps for all 20 cars using fused ML models and SC-HAWKES."""
+        sim_models_path = resolved_bundles_dir / "sim_models.json"
+        models_json = (
+            sim_models_path.read_text(encoding="utf-8") if sim_models_path.is_file() else None
+        )
+        pert = SimPerturbation(sc_hazard_multiplier=data.sc_hazard_multiplier)
+        return forecast_live_field_rust(
+            data.grid,
+            models_json_override=models_json,
+            n_rollouts=data.n_rollouts,
+            seed=data.seed,
+            perturbation=pert,
+        )
+
     @websocket("/ws/live/openf1")
     async def ws_live_openf1(socket: WebSocket[object, object, State]) -> None:
         """Stream real live OpenF1 race snapshots when an FIA session is active."""
@@ -683,6 +722,7 @@ def create_app(
             post_copilot_query,
             get_live_status,
             post_live_scenario,
+            post_live_field_forecast,
             ws_replay_session,
             ws_live_openf1,
             ws_live_stream,

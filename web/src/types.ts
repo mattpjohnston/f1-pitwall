@@ -504,6 +504,53 @@ export interface PreRaceSimulationBundle {
   prerace_grid: SimInitialGrid;
 }
 
+export interface LiveDriverForecast {
+  driver_number: number;
+  driver_code: string;
+  team_name: string;
+  current_position: number;
+  current_gap_to_leader_s: number;
+  compound: string;
+  tyre_age: number;
+  stops_completed: number;
+  needs_mandatory_stop: boolean;
+  expected_finish_pos: number;
+  p10_finish_pos: number;
+  p50_finish_pos: number;
+  p90_finish_pos: number;
+  expected_points: number;
+  expected_gap_to_winner_s: number;
+  expected_stops_remaining: number;
+  prob_win: number;
+  prob_podium: number;
+  prob_points: number;
+  prob_win_green: number;
+  prob_win_sc: number;
+  position_delta_vs_now: number;
+}
+
+export interface LiveRaceFieldForecast {
+  session_key: number;
+  year: number;
+  circuit: string;
+  current_lap: number;
+  total_laps: number;
+  laps_remaining: number;
+  n_rollouts: number;
+  runtime_ms: number;
+  sc_rollout_rate: number;
+  models_active: string[];
+  leader_code: string;
+  projected_winner_code: string;
+  projected_winner_prob: number;
+  drivers: LiveDriverForecast[];
+}
+
+export interface LiveWinTimelinePoint {
+  lap: number;
+  winProbs: Record<string, number>;
+}
+
 export interface PracticeStandingRow {
   position: number;
   driver_number: number;
