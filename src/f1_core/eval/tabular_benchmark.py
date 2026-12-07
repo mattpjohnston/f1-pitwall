@@ -27,7 +27,7 @@ from xgboost.sklearn import XGBClassifier, XGBRegressor
 
 from f1_core.core.types import RaceData
 from f1_core.ingest.loader import load_race
-from f1_core.ingest.manifest import discover_cached_races
+from f1_core.ingest.manifest import discover_cached_races, discover_expanded_train_specs
 from f1_core.metrics import brier_score, log_loss_score, multiclass_loss_vectors
 from f1_core.models.overtake import (
     extract_battle_observations,
@@ -365,6 +365,7 @@ def _eval_binary_task(
                 oof_raw[m_name][va_i] = np.asarray(clf.predict_proba(x_tr[va_i]), dtype=float)[:, 1]
 
         oof_raw["SoftBlend"] = np.mean([oof_raw[m] for m in families], axis=0)
+        oof_raw["CatHgbBlend"] = 0.5 * oof_raw["CatBoost"] + 0.5 * oof_raw["HGBDT"]
         full_models = _make_binary_classifiers()
         p25_raw: dict[str, np.ndarray] = {}
         p26_raw: dict[str, np.ndarray] = {}
@@ -374,9 +375,11 @@ def _eval_binary_task(
             p26_raw[m_name] = np.asarray(clf.predict_proba(x_26), dtype=float)[:, 1]
         p25_raw["SoftBlend"] = np.mean([p25_raw[m] for m in families], axis=0)
         p26_raw["SoftBlend"] = np.mean([p26_raw[m] for m in families], axis=0)
+        p25_raw["CatHgbBlend"] = 0.5 * p25_raw["CatBoost"] + 0.5 * p25_raw["HGBDT"]
+        p26_raw["CatHgbBlend"] = 0.5 * p26_raw["CatBoost"] + 0.5 * p26_raw["HGBDT"]
 
     results: dict[str, dict[str, float]] = {}
-    for m_name in [*families, "SoftBlend"]:
+    for m_name in [*families, "CatHgbBlend", "SoftBlend"]:
         sc, bs = _fit_platt(oof_raw[m_name], y_tr)
         p_cv = _apply_platt(oof_raw[m_name], sc, bs)
         p_25 = _apply_platt(p25_raw[m_name], sc, bs)
@@ -428,6 +431,7 @@ def _eval_multiclass_task(
                 clf.fit(x_tr[tr_i], y_tr[tr_i])
                 oof_raw[m_name][va_i] = np.asarray(clf.predict_proba(x_tr[va_i]), dtype=float)
         oof_raw["SoftBlend"] = np.mean([oof_raw[m] for m in families], axis=0)
+        oof_raw["CatHgbBlend"] = 0.5 * oof_raw["CatBoost"] + 0.5 * oof_raw["HGBDT"]
 
         p25_raw: dict[str, np.ndarray] = {}
         p26_raw: dict[str, np.ndarray] = {}
@@ -437,6 +441,8 @@ def _eval_multiclass_task(
             p26_raw[m_name] = np.asarray(clf.predict_proba(x_26), dtype=float)
         p25_raw["SoftBlend"] = np.mean([p25_raw[m] for m in families], axis=0)
         p26_raw["SoftBlend"] = np.mean([p26_raw[m] for m in families], axis=0)
+        p25_raw["CatHgbBlend"] = 0.5 * p25_raw["CatBoost"] + 0.5 * p25_raw["HGBDT"]
+        p26_raw["CatHgbBlend"] = 0.5 * p26_raw["CatBoost"] + 0.5 * p26_raw["HGBDT"]
 
     def _fit_blend_weights(y_idx: np.ndarray) -> np.ndarray:
         mats = [oof_raw[m] for m in families]
@@ -458,7 +464,7 @@ def _eval_multiclass_task(
     p26_raw["OptBlend"] = sum(float(opt_w[i]) * p26_raw[m] for i, m in enumerate(families))
 
     results: dict[str, dict[str, float]] = {}
-    for m_name in [*families, "SoftBlend", "OptBlend"]:
+    for m_name in [*families, "CatHgbBlend", "SoftBlend", "OptBlend"]:
         temp = _fit_temperature(oof_raw[m_name], y_tr)
         p_cv = _apply_temperature(oof_raw[m_name], temp)
         p_25 = _apply_temperature(p25_raw[m_name], temp)
@@ -616,11 +622,19 @@ def _eval_regression_and_cqr(
     )
 
 
-def run_tabular_benchmark(data_dir: Path = DEFAULT_DATA_DIR) -> dict[str, object]:
+def run_tabular_benchmark(
+    data_dir: Path = DEFAULT_DATA_DIR,
+    *,
+    expanded: bool = False,
+) -> dict[str, object]:
     """Run leak-free 5-fold <=2024 CV + 2025/2026 holdout GBDT comparison."""
     specs = discover_cached_races(data_dir, require_pits=True)
     races = [load_race(sp, data_dir) for sp in specs]
-    tr = [r for r in races if r.spec.year <= 2024]
+    if expanded:
+        exp_specs = discover_expanded_train_specs(data_dir, min_year=2018, max_year=2024)
+        tr = [load_race(sp, data_dir) for sp in exp_specs]
+    else:
+        tr = [r for r in races if r.spec.year <= 2024]
     h25 = [r for r in races if r.spec.split == "holdout_2025"]
     h26 = [r for r in races if r.spec.split == "reg_shift_2026"]
     priors = fit_priors(tr)
@@ -710,8 +724,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Tabular GBDT benchmark on <=2024 CV.")
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_PATH)
+    parser.add_argument("--expanded", action="store_true")
     args = parser.parse_args(argv)
-    report = run_tabular_benchmark(args.data_dir)
+    report = run_tabular_benchmark(args.data_dir, expanded=args.expanded)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"\nSaved tabular benchmark -> {args.out}", flush=True)

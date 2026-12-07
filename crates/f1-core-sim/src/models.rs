@@ -1,6 +1,39 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ObliviousSplit {
+    pub feature_idx: usize,
+    pub threshold: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ObliviousTree {
+    pub splits: Vec<ObliviousSplit>,
+    pub leaves: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SerializedObliviousForest {
+    pub scale: f64,
+    pub bias: Vec<f64>,
+    pub classes: Vec<i32>,
+    pub trees: Vec<ObliviousTree>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BinaryPlattOblivious {
+    pub forest: SerializedObliviousForest,
+    pub logit_scale: f64,
+    pub logit_bias: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MulticlassTempOblivious {
+    pub forest: SerializedObliviousForest,
+    pub temperature: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TreeNode {
     pub value: f64,
     pub feature_idx: i32,
@@ -123,6 +156,20 @@ pub struct SimSerializedModels {
     #[serde(default)]
     pub om1: Option<BinaryPlattHgbdt>,
     #[serde(default)]
+    pub pm2_cb: Option<BinaryPlattOblivious>,
+    #[serde(default)]
+    pub cm1_cb: Option<MulticlassTempOblivious>,
+    #[serde(default)]
+    pub om1_cb: Option<BinaryPlattOblivious>,
+    #[serde(default)]
+    pub cliff_cb: Option<BinaryPlattOblivious>,
+    #[serde(default = "default_one_f64")]
+    pub pm2_cb_weight: f64,
+    #[serde(default = "default_one_f64")]
+    pub cm1_cb_weight: f64,
+    #[serde(default = "default_one_f64")]
+    pub om1_cb_weight: f64,
+    #[serde(default)]
     pub db0: Option<ScalerLinearModel>,
     #[serde(default)]
     pub scb1: Option<ScLogisticModel>,
@@ -132,6 +179,76 @@ pub struct SimSerializedModels {
     pub p_sc_given_dnf: f64,
     #[serde(default)]
     pub sim_cal: SimCalibrationParams,
+}
+
+impl SimSerializedModels {
+    #[inline]
+    pub fn has_pit_model(&self) -> bool {
+        self.pm2_cb.is_some() || self.pm2.is_some()
+    }
+
+    #[inline]
+    pub fn predict_pit_proba(&self, features: &[f64]) -> Option<f64> {
+        match (self.pm2_cb.as_ref(), self.pm2.as_ref()) {
+            (Some(cb), Some(hg)) => {
+                let w = self.pm2_cb_weight.clamp(0.0, 1.0);
+                if w >= 0.999 {
+                    Some(cb.predict_proba(features))
+                } else if w <= 0.001 {
+                    Some(hg.predict_proba(features))
+                } else {
+                    Some(w * cb.predict_proba(features) + (1.0 - w) * hg.predict_proba(features))
+                }
+            }
+            (Some(cb), None) => Some(cb.predict_proba(features)),
+            (None, Some(hg)) => Some(hg.predict_proba(features)),
+            (None, None) => None,
+        }
+    }
+
+    #[inline]
+    pub fn predict_compound_probs(&self, features: &[f64]) -> Option<[f64; 3]> {
+        match (self.cm1_cb.as_ref(), self.cm1.as_ref()) {
+            (Some(cb), Some(hg)) => {
+                let w = self.cm1_cb_weight.clamp(0.0, 1.0);
+                if w >= 0.999 {
+                    Some(cb.predict_compound_probs(features))
+                } else if w <= 0.001 {
+                    Some(hg.predict_compound_probs(features))
+                } else {
+                    let pc = cb.predict_compound_probs(features);
+                    let ph = hg.predict_compound_probs(features);
+                    Some([
+                        w * pc[0] + (1.0 - w) * ph[0],
+                        w * pc[1] + (1.0 - w) * ph[1],
+                        w * pc[2] + (1.0 - w) * ph[2],
+                    ])
+                }
+            }
+            (Some(cb), None) => Some(cb.predict_compound_probs(features)),
+            (None, Some(hg)) => Some(hg.predict_compound_probs(features)),
+            (None, None) => None,
+        }
+    }
+
+    #[inline]
+    pub fn predict_overtake_proba(&self, features: &[f64]) -> Option<f64> {
+        match (self.om1_cb.as_ref(), self.om1.as_ref()) {
+            (Some(cb), Some(hg)) => {
+                let w = self.om1_cb_weight.clamp(0.0, 1.0);
+                if w >= 0.999 {
+                    Some(cb.predict_proba(features))
+                } else if w <= 0.001 {
+                    Some(hg.predict_proba(features))
+                } else {
+                    Some(w * cb.predict_proba(features) + (1.0 - w) * hg.predict_proba(features))
+                }
+            }
+            (Some(cb), None) => Some(cb.predict_proba(features)),
+            (None, Some(hg)) => Some(hg.predict_proba(features)),
+            (None, None) => None,
+        }
+    }
 }
 
 #[inline]
@@ -166,6 +283,81 @@ fn apply_platt(raw_prob: f64, scale: f64, bias: f64) -> f64 {
     let p_clip = raw_prob.clamp(1e-6, 1.0 - 1e-6);
     let logit = (p_clip / (1.0 - p_clip)).ln();
     sigmoid(scale * logit + bias).clamp(0.0, 1.0)
+}
+
+#[inline]
+fn eval_oblivious_tree_idx(tree: &ObliviousTree, features: &[f64]) -> usize {
+    let mut idx = 0_usize;
+    for (d, sp) in tree.splits.iter().enumerate() {
+        let x = features.get(sp.feature_idx).copied().unwrap_or(f64::NAN);
+        if !x.is_nan() && x > sp.threshold {
+            idx |= 1_usize << d;
+        }
+    }
+    idx
+}
+
+impl BinaryPlattOblivious {
+    pub fn predict_proba(&self, features: &[f64]) -> f64 {
+        let mut raw = 0.0_f64;
+        for tr in &self.forest.trees {
+            let idx = eval_oblivious_tree_idx(tr, features);
+            raw += tr.leaves.get(idx).copied().unwrap_or(0.0);
+        }
+        let bias0 = self.forest.bias.first().copied().unwrap_or(0.0);
+        let z = raw * self.forest.scale + bias0;
+        let p_raw = sigmoid(z);
+        apply_platt(p_raw, self.logit_scale, self.logit_bias)
+    }
+}
+
+impl MulticlassTempOblivious {
+    pub fn predict_compound_probs(&self, features: &[f64]) -> [f64; 3] {
+        let mut raw = [0.0_f64; 3];
+        for tr in &self.forest.trees {
+            let idx = eval_oblivious_tree_idx(tr, features);
+            let base = idx * 3;
+            for k in 0..3 {
+                raw[k] += tr.leaves.get(base + k).copied().unwrap_or(0.0);
+            }
+        }
+        for k in 0..3 {
+            let b = self.forest.bias.get(k).copied().unwrap_or(0.0);
+            raw[k] = raw[k] * self.forest.scale + b;
+        }
+        let max_raw = raw[0].max(raw[1]).max(raw[2]);
+        let mut exp_raw = [0.0_f64; 3];
+        let mut sum_exp = 0.0_f64;
+        for k in 0..3 {
+            let e = (raw[k] - max_raw).exp();
+            exp_raw[k] = e;
+            sum_exp += e;
+        }
+        let mut aligned = [0.0_f64; 3];
+        for (idx, &cls) in self.forest.classes.iter().enumerate() {
+            if idx < 3 && (0..=2).contains(&cls) {
+                aligned[cls as usize] = exp_raw[idx] / sum_exp.max(1e-12);
+            }
+        }
+        let temp = self.temperature.max(1e-3);
+        let mut scaled = [0.0_f64; 3];
+        for k in 0..3 {
+            scaled[k] = aligned[k].clamp(1e-9, 1.0).ln() / temp;
+        }
+        let max_s = scaled[0].max(scaled[1]).max(scaled[2]);
+        let mut out = [0.0_f64; 3];
+        let mut out_sum = 0.0_f64;
+        for k in 0..3 {
+            let e = (scaled[k] - max_s).exp();
+            out[k] = e;
+            out_sum += e;
+        }
+        let inv = 1.0 / out_sum.max(1e-12);
+        for v in &mut out {
+            *v *= inv;
+        }
+        out
+    }
 }
 
 impl BinaryPlattHgbdt {

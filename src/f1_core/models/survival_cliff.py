@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
@@ -82,10 +83,10 @@ class SurvivalBenchmarkReport(BaseModel):
 
 @dataclass
 class TyreCliffSurvivalBundle:
-    """Fitted discrete-time tyre cliff survival models (classical baseline + GBDT)."""
+    """Fitted discrete-time tyre cliff survival models (classical baseline + GBDT/CatBoost)."""
 
     ds0_model: Pipeline
-    gbdt_model: HistGradientBoostingClassifier
+    gbdt_model: Any
     platt_a: float
     platt_b: float
     promoted: str  # "CLIFF-GBDT" | "CLIFF-DS0"
@@ -204,6 +205,31 @@ def extract_cliff_risk_dataset(
     return np.vstack(xs), np.array(ys, dtype=np.int64), np.array(groups, dtype=np.int64)
 
 
+def _make_cliff_clf(seed: int, prefer_catboost: bool = True) -> Any:  # noqa: ANN401
+    if prefer_catboost:
+        try:
+            cb = __import__("catboost")
+            return cb.CatBoostClassifier(
+                depth=4,
+                l2_leaf_reg=6.0,
+                learning_rate=0.05,
+                iterations=180,
+                random_seed=seed,
+                thread_count=4,
+                verbose=0,
+            )
+        except ImportError:
+            pass
+    return HistGradientBoostingClassifier(
+        max_depth=4,
+        min_samples_leaf=40,
+        learning_rate=0.04,
+        max_iter=120,
+        l2_regularization=4.0,
+        random_state=seed,
+    )
+
+
 def fit_and_benchmark_tyre_cliff(
     train_races: list[RaceData],
     holdout_2025: list[RaceData],
@@ -211,6 +237,7 @@ def fit_and_benchmark_tyre_cliff(
     priors: PriorParams,
     seed: int = 42,
     race_weights: dict[int, float] | None = None,
+    prefer_catboost: bool = True,
 ) -> tuple[TyreCliffSurvivalBundle, SurvivalBenchmarkReport]:
     """Fit CLIFF-DS0 & CLIFF-GBDT strictly on train_races, gate on unseen 2025 & 2026."""
     x_tr, y_tr, g_tr = extract_cliff_risk_dataset(train_races, priors)
@@ -239,14 +266,7 @@ def fit_and_benchmark_tyre_cliff(
         gkf = GroupKFold(n_splits=n_splits)
         oof_raw = np.zeros(len(y_tr), dtype=np.float64)
         for tr_i, va_i in gkf.split(x_tr, y_tr, g_tr):
-            m_cv = HistGradientBoostingClassifier(
-                max_depth=4,
-                min_samples_leaf=40,
-                learning_rate=0.04,
-                max_iter=120,
-                l2_regularization=4.0,
-                random_state=seed,
-            )
+            m_cv = _make_cliff_clf(seed, prefer_catboost=prefer_catboost)
             m_cv.fit(x_tr[tr_i], y_tr[tr_i], sample_weight=sw[tr_i] if sw is not None else None)
             oof_raw[va_i] = m_cv.predict_proba(x_tr[va_i])[:, 1]
 
@@ -257,14 +277,7 @@ def fit_and_benchmark_tyre_cliff(
         platt_a = float(platt.coef_[0, 0])
         platt_b = float(platt.intercept_[0])
 
-        gbdt = HistGradientBoostingClassifier(
-            max_depth=4,
-            min_samples_leaf=40,
-            learning_rate=0.04,
-            max_iter=120,
-            l2_regularization=4.0,
-            random_state=seed,
-        )
+        gbdt = _make_cliff_clf(seed, prefer_catboost=prefer_catboost)
         gbdt.fit(x_tr, y_tr, sample_weight=sw)
 
     def _pred_gbdt(xm: np.ndarray) -> np.ndarray:

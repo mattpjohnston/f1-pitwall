@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -20,6 +20,7 @@ from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 
 from f1_core.core.types import DRY_COMPOUNDS, WET_COMPOUNDS, RaceData
+from f1_core.ingest.manifest import resolve_race_dir
 from f1_core.ingest.practice import compute_weekend_tyre_allocation
 from f1_core.metrics import (
     brier_score,
@@ -349,11 +350,7 @@ def build_pit_hazard_dataset(
     for race in races:
         m1 = HierarchicalOnlineForecaster(priors, pooling_mode="team_adaptive")
         m1.reset(race.circuit)
-        race_dir = (
-            data_dir / f"{race.spec.year}_{race.spec.session_key}_{race.circuit.replace(' ', '_')}"
-            if data_dir is not None
-            else None
-        )
+        race_dir = resolve_race_dir(race.spec, data_dir) if data_dir is not None else None
         weekend_alloc = compute_weekend_tyre_allocation(race_dir)
         sorted_laps = sorted(race.laps, key=lambda x: (x.finish_ts, x.driver_number))
         by_dl = {(lp.driver_number, lp.lap_number): lp for lp in sorted_laps}
@@ -939,12 +936,21 @@ class PitPolicyBundle:
     pit_own_logit_bias: float = 0.0
     compound_temperature: float = 1.0
     compound_baseline_temperature: float = 1.0
+    pit_cb_model: Any | None = None
+    pit_cb_logit_scale: float = 1.0
+    pit_cb_logit_bias: float = 0.0
+    pit_cb_weight: float = 0.0
+    compound_cb_model: Any | None = None
+    compound_cb_temperature: float = 1.0
+    compound_cb_weight: float = 0.0
 
     @classmethod
     def fit(
         cls,
         train_rows: list[PitHazardRow],
         label_weights: dict[str, float] | None = None,
+        pit_cb_weight: float = 0.0,
+        compound_cb_weight: float = 0.0,
     ) -> PitPolicyBundle:
         """Fit pit-trigger hazard, next-compound models, and grouped OOF calibrators."""
         row_weights = (
@@ -958,6 +964,123 @@ class PitPolicyBundle:
         pit_own_scale, pit_own_bias = _fit_pit_platt_calibrator(train_rows, use_own_only=True)
         comp_temp = _fit_compound_temperature_calibrator(train_rows, use_baseline=False)
         comp_base_temp = _fit_compound_temperature_calibrator(train_rows, use_baseline=True)
+
+        pit_cb: Any | None = None
+        pit_cb_sc, pit_cb_bs = 1.0, 0.0
+        comp_cb: Any | None = None
+        comp_cb_t = 1.0
+        eff_pit_w = 0.0
+        eff_cm_w = 0.0
+        if pit_cb_weight > 0.0 or compound_cb_weight > 0.0:
+            try:
+                cb_mod = __import__("catboost")
+                gkf_cb = GroupKFold(
+                    n_splits=min(5, max(2, len({r.race_label for r in train_rows})))
+                )
+                if pit_cb_weight > 0.0:
+                    x_tr_f = np.vstack([r.full_x for r in train_rows])
+                    y_tr_f = np.array([r.y_pits_next_lap for r in train_rows], dtype=int)
+                    g_tr_f = np.array([r.race_label for r in train_rows])
+                    oof_cb = np.full(len(train_rows), float(np.mean(y_tr_f)), dtype=float)
+                    for tr_i, va_i in gkf_cb.split(x_tr_f, y_tr_f, g_tr_f):
+                        m_f = cb_mod.CatBoostClassifier(
+                            depth=4,
+                            l2_leaf_reg=6.0,
+                            learning_rate=0.05,
+                            iterations=180,
+                            random_seed=42,
+                            thread_count=4,
+                            verbose=0,
+                        )
+                        m_f.fit(
+                            x_tr_f[tr_i],
+                            y_tr_f[tr_i],
+                            sample_weight=row_weights[tr_i] if row_weights is not None else None,
+                        )
+                        oof_cb[va_i] = m_f.predict_proba(x_tr_f[va_i])[:, 1]
+                    p_clip = np.clip(oof_cb, 1e-6, 1.0 - 1e-6)
+                    lr = LogisticRegression(C=10.0, max_iter=300)
+                    lr.fit(np.log(p_clip / (1.0 - p_clip)).reshape(-1, 1), y_tr_f)
+                    pit_cb_sc = float(np.clip(lr.coef_[0, 0], 0.3, 3.0))
+                    pit_cb_bs = float(np.clip(lr.intercept_[0], -3.0, 3.0))
+                    pit_cb = cb_mod.CatBoostClassifier(
+                        depth=4,
+                        l2_leaf_reg=6.0,
+                        learning_rate=0.05,
+                        iterations=180,
+                        random_seed=42,
+                        thread_count=4,
+                        verbose=0,
+                    )
+                    pit_cb.fit(x_tr_f, y_tr_f, sample_weight=row_weights)
+                    eff_pit_w = float(np.clip(pit_cb_weight, 0.0, 1.0))
+
+                if compound_cb_weight > 0.0:
+                    dry_pits = _filter_dry_pit_rows(train_rows)
+                    if len(dry_pits) >= 20:
+                        x_cm = np.vstack([r.compound_x for r in dry_pits])
+                        y_cm = np.array(
+                            [_COMPOUND_TO_IDX[str(r.next_compound)] for r in dry_pits], dtype=int
+                        )
+                        g_cm = np.array([r.race_label for r in dry_pits])
+                        w_cm = (
+                            np.array(
+                                [label_weights.get(r.race_label, 1.0) for r in dry_pits],
+                                dtype=float,
+                            )
+                            if label_weights is not None
+                            else None
+                        )
+                        oof_cm = np.full((len(dry_pits), 3), 1.0 / 3.0, dtype=float)
+                        n_sp_c = min(5, max(2, len({r.race_label for r in dry_pits})))
+                        gkf_c = GroupKFold(n_splits=n_sp_c)
+                        for tr_i, va_i in gkf_c.split(x_cm, y_cm, g_cm):
+                            if np.unique(y_cm[tr_i]).size < 2:
+                                continue
+                            mc_f = cb_mod.CatBoostClassifier(
+                                depth=4,
+                                l2_leaf_reg=6.0,
+                                learning_rate=0.05,
+                                iterations=160,
+                                random_seed=42,
+                                thread_count=4,
+                                verbose=0,
+                            )
+                            mc_f.fit(
+                                x_cm[tr_i],
+                                y_cm[tr_i],
+                                sample_weight=w_cm[tr_i] if w_cm is not None else None,
+                            )
+                            raw_va = np.asarray(mc_f.predict_proba(x_cm[va_i]), dtype=float)
+                            oof_cm[va_i] = _align_compound_proba(
+                                raw_va, np.asarray(mc_f.classes_, dtype=int)
+                            )
+                        res_t = minimize_scalar(
+                            lambda t: float(
+                                np.mean(
+                                    multiclass_loss_vectors(
+                                        y_cm, _apply_temperature_scaling(oof_cm, float(t))
+                                    )[0]
+                                )
+                            ),
+                            bounds=(0.3, 3.5),
+                            method="bounded",
+                        )
+                        comp_cb_t = float(res_t.x) if res_t.success else 1.0
+                        comp_cb = cb_mod.CatBoostClassifier(
+                            depth=4,
+                            l2_leaf_reg=6.0,
+                            learning_rate=0.05,
+                            iterations=160,
+                            random_seed=42,
+                            thread_count=4,
+                            verbose=0,
+                        )
+                        comp_cb.fit(x_cm, y_cm, sample_weight=w_cm)
+                        eff_cm_w = float(np.clip(compound_cb_weight, 0.0, 1.0))
+            except ImportError:
+                pass
+
         return cls(
             pit_baseline=pb0,
             pit_own_model=pm1,
@@ -972,6 +1095,13 @@ class PitPolicyBundle:
             pit_own_logit_bias=pit_own_bias,
             compound_temperature=comp_temp,
             compound_baseline_temperature=comp_base_temp,
+            pit_cb_model=pit_cb,
+            pit_cb_logit_scale=pit_cb_sc,
+            pit_cb_logit_bias=pit_cb_bs,
+            pit_cb_weight=eff_pit_w,
+            compound_cb_model=comp_cb,
+            compound_cb_temperature=comp_cb_t,
+            compound_cb_weight=eff_cm_w,
         )
 
     @classmethod
@@ -981,6 +1111,8 @@ class PitPolicyBundle:
         priors: PriorParams,
         race_weights: dict[int, float] | None = None,
         data_dir: Path | None = None,
+        pit_cb_weight: float = 0.0,
+        compound_cb_weight: float = 0.0,
     ) -> PitPolicyBundle:
         """Build causal dataset from train_races and fit all pit-policy models."""
         train_rows = build_pit_hazard_dataset(train_races, priors, data_dir=data_dir)
@@ -992,7 +1124,12 @@ class PitPolicyBundle:
             if race_weights is not None
             else None
         )
-        return cls.fit(train_rows, label_weights=label_weights)
+        return cls.fit(
+            train_rows,
+            label_weights=label_weights,
+            pit_cb_weight=pit_cb_weight,
+            compound_cb_weight=compound_cb_weight,
+        )
 
     def predict(
         self,
@@ -1059,6 +1196,11 @@ class PitPolicyBundle:
         else:
             raw_probs = np.asarray(self.pit_model.predict_proba(x_full)[:, 1], dtype=float)
         calibrated = _apply_platt_scaling(raw_probs, self.pit_logit_scale, self.pit_logit_bias)
+        if self.pit_cb_model is not None and self.pit_cb_weight > 0.0:
+            raw_cb = np.asarray(self.pit_cb_model.predict_proba(x_full)[:, 1], dtype=float)
+            cal_cb = _apply_platt_scaling(raw_cb, self.pit_cb_logit_scale, self.pit_cb_logit_bias)
+            w = float(np.clip(self.pit_cb_weight, 0.0, 1.0))
+            calibrated = w * cal_cb + (1.0 - w) * calibrated
         return np.asarray(np.clip(calibrated, 0.0, 1.0), dtype=float)
 
     def predict_compound_proba_baseline(self, x_comp: np.ndarray) -> np.ndarray:
@@ -1076,7 +1218,16 @@ class PitPolicyBundle:
         else:
             raw = np.asarray(self.compound_model.predict_proba(x_comp), dtype=float)
         aligned = _align_compound_proba(raw, np.asarray(self.compound_model.classes_, dtype=int))
-        return _apply_temperature_scaling(aligned, self.compound_temperature)
+        out = _apply_temperature_scaling(aligned, self.compound_temperature)
+        if self.compound_cb_model is not None and self.compound_cb_weight > 0.0:
+            raw_cb = np.asarray(self.compound_cb_model.predict_proba(x_comp), dtype=float)
+            al_cb = _align_compound_proba(
+                raw_cb, np.asarray(self.compound_cb_model.classes_, dtype=int)
+            )
+            cal_cb = _apply_temperature_scaling(al_cb, self.compound_cb_temperature)
+            w = float(np.clip(self.compound_cb_weight, 0.0, 1.0))
+            out = w * cal_cb + (1.0 - w) * out
+        return out
 
 
 def _score_binary(y: np.ndarray, p: np.ndarray) -> dict[str, float]:

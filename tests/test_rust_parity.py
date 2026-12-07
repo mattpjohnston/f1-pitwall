@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -307,3 +308,63 @@ def test_rust_evaluates_trained_models_within_1e6_and_matches_fitted_rollouts() 
         include_sensitivity=False,
     )
     assert abs(rs_fitted.best_expected_points - py_fitted.best_expected_points) < 0.45
+
+
+@pytest.mark.skipif(not is_rust_available(), reason="Optional Rust PyO3 wheel not built in CI")
+def test_rust_catboost_oblivious_trees_match_python_within_1e6() -> None:
+    """Serialized CatBoost binary & multiclass oblivious forests match Python within 1e-6."""
+    cb = pytest.importorskip("catboost")
+    import json
+
+    import f1_core_sim  # type: ignore[import-not-found]
+
+    from f1_core.models.serialize import export_catboost_forest
+
+    rng = np.random.default_rng(7)
+    x_bin = rng.normal(size=(160, 11))
+    x_bin[:4, 0] = np.nan
+    y_bin = (x_bin[:, 0].clip(-2, 2) + 0.6 * x_bin[:, 2] > 0.1).astype(int)
+    cb_bin = cb.CatBoostClassifier(
+        depth=4, iterations=20, learning_rate=0.12, verbose=0, random_seed=42
+    )
+    cb_bin.fit(x_bin, y_bin)
+
+    x_mc = rng.normal(size=(180, 17))
+    y_mc = rng.integers(0, 3, size=180)
+    cb_mc = cb.CatBoostClassifier(
+        depth=4, iterations=20, learning_rate=0.12, verbose=0, random_seed=42
+    )
+    cb_mc.fit(x_mc, y_mc)
+
+    payload = {
+        "schema_version": "1.0.0",
+        "pm2_cb": {
+            "forest": export_catboost_forest(cb_bin),
+            "logit_scale": 1.0,
+            "logit_bias": 0.0,
+        },
+        "cm1_cb": {
+            "forest": export_catboost_forest(cb_mc),
+            "temperature": 1.0,
+        },
+        "om1_cb": {
+            "forest": export_catboost_forest(cb_bin),
+            "logit_scale": 1.0,
+            "logit_bias": 0.0,
+        },
+    }
+    x_probe_bin = x_bin[4:14]
+    rust_mod = cast(Any, f1_core_sim)
+    raw_probe = rust_mod.eval_models_probe_json(
+        json.dumps(payload),
+        json.dumps(x_probe_bin.tolist()),
+        json.dumps(x_mc[:10].tolist()),
+        json.dumps(x_probe_bin.tolist()),
+        json.dumps([[0.03, 0.0, 0.0]]),
+    )
+    out = json.loads(raw_probe)
+    py_p_bin = cb_bin.predict_proba(x_probe_bin)[:, 1]
+    py_p_mc = cb_mc.predict_proba(x_mc[:10])
+    assert float(np.max(np.abs(np.array(out["pm2"]) - py_p_bin))) < 1e-6
+    assert float(np.max(np.abs(np.array(out["om1"]) - py_p_bin))) < 1e-6
+    assert float(np.max(np.abs(np.array(out["cm1"]) - py_p_mc))) < 1e-6

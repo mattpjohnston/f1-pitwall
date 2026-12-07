@@ -93,3 +93,39 @@ def discover_cached_races(
 
     specs.sort(key=lambda s: (s.date, s.session_key))
     return specs
+
+
+def resolve_race_dir(spec: RaceSpec, data_dir: Path) -> Path:
+    """Resolve a race directory inside `data_dir` or `data_dir / 'historical_races'`."""
+    slug = f"{spec.year}_{spec.session_key}_{spec.circuit.replace(' ', '_')}"
+    direct = data_dir / slug
+    if direct.exists():
+        return direct
+    hist = data_dir / "historical_races" / slug
+    if hist.exists():
+        return hist
+    return direct
+
+
+def discover_expanded_train_specs(
+    data_dir: Path,
+    min_year: int = 2018,
+    max_year: int = 2024,
+) -> list[RaceSpec]:
+    """Discover all strictly causal <=2024 training races across OpenF1 + historical archive."""
+    capped_max = min(max_year, 2024)
+    seen: dict[tuple[int, str, str], RaceSpec] = {}
+    # Load OpenF1 canonical races first so they take priority on any overlap.
+    for sp in discover_cached_races(data_dir, require_pits=True):
+        if min_year <= sp.year <= capped_max:
+            seen[(sp.year, sp.circuit, sp.date)] = sp
+    hist_dir = data_dir / "historical_races"
+    if hist_dir.is_dir():
+        for sp in discover_cached_races(hist_dir, require_pits=False):
+            if min_year <= sp.year <= capped_max:
+                key = (sp.year, sp.circuit, sp.date)
+                if key not in seen:
+                    seen[key] = sp
+    out = list(seen.values())
+    out.sort(key=lambda s: (s.date, s.session_key))
+    return out

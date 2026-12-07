@@ -25,6 +25,7 @@ from f1_core.core.snapshot import (
     compute_pit_corrected_positions,
 )
 from f1_core.core.types import WET_COMPOUNDS, LapRecord
+from f1_core.models.ml7_pace import ML7PaceBundle, _StintSeqTracker
 from f1_core.models.pace_bayes import PriorParams
 from f1_core.models.pace_hybrid import (
     CausalFeatureStream,
@@ -59,12 +60,15 @@ class StrategyEngine:
         hybrid_bundle: HybridPaceBundle | None = None,
         pit_policy: PitPolicyBundle | None = None,
         sc_timing: SCTimingModelBundle | None = None,
+        ml7_bundle: ML7PaceBundle | None = None,
     ) -> None:
         self.priors = priors
         self.hybrid_bundle = hybrid_bundle
         self.pit_policy = pit_policy
         self.sc_timing = sc_timing
+        self.ml7_bundle = ml7_bundle
         self.stream = CausalFeatureStream(priors, pooling_mode="team_adaptive")
+        self._ml7_tracker = _StintSeqTracker(stream=self.stream) if ml7_bundle is not None else None
         self.penalties = CausalPenaltyTracker()
         self._aci_h5 = OnlineACI(alpha=0.20, step_size=0.04, horizon=5)
 
@@ -103,6 +107,9 @@ class StrategyEngine:
         self._cars = {}
         self._recent_clean_laps.clear()
         self.stream.reset(circuit, self._total_laps)
+        self._ml7_tracker = (
+            _StintSeqTracker(stream=self.stream) if self.ml7_bundle is not None else None
+        )
         self.penalties.reset()
         self._aci_h5 = OnlineACI(alpha=0.20, step_size=0.04, horizon=5)
 
@@ -133,7 +140,13 @@ class StrategyEngine:
 
     def _handle_lap(self, lp: LapRecord) -> None:
         self._aci_h5.resolve_if_present(lp)
-        self.stream.observe(lp)
+        ml7_obs = (
+            self._ml7_tracker.observe(lp)
+            if self._ml7_tracker is not None
+            else (self.stream.observe(lp) and None)
+        )
+        if self._ml7_tracker is None and ml7_obs is None:
+            pass
         self._track_temp = lp.track_temp
         self._rainfall = lp.rainfall
         self._leader_lap = max(self._leader_lap, lp.lap_number)
@@ -181,7 +194,21 @@ class StrategyEngine:
                         else 0.0
                     )
                     pred_h5 = m1_mean5 + r5
-                    if lp.is_clean:
+                    if ml7_obs is not None and self.ml7_bundle is not None:
+                        mu_ml7, sig_ml7 = self.ml7_bundle.predict_one(ml7_obs[0], ml7_obs[1])
+                        if pred_h1 is not None:
+                            pred_h1 = 0.65 * (ml7_obs[2] + float(mu_ml7[0])) + 0.35 * pred_h1
+                        pred_h5 = 0.70 * (ml7_obs[3] + float(mu_ml7[2])) + 0.30 * pred_h5
+                        if lp.is_clean:
+                            hyb_scale5 = max(float(sig_ml7[2]), 0.20)
+                            pred_h5_hw80 = self._aci_h5.register(
+                                lp.driver_number,
+                                lp.lap_number + 5,
+                                pred_h5,
+                                hyb_scale5,
+                                stint_number=lp.stint_number,
+                            )
+                    elif lp.is_clean:
                         hyb_scale5 = compute_hybrid_scale(m1_std5, self.hybrid_bundle, 5)
                         pred_h5_hw80 = self._aci_h5.register(
                             lp.driver_number,

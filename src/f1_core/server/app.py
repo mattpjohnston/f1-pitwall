@@ -253,6 +253,7 @@ def create_app(
             hybrid_bundle=models.hybrid_bundle,
             pit_policy=models.pit_policy,
             sc_timing=models.sc_timing,
+            ml7_bundle=models.ml7_bundle,
         )
 
     def _find_spec(session_key: int) -> RaceSpec | None:
@@ -609,13 +610,17 @@ def create_app(
             sim_models_path.read_text(encoding="utf-8") if sim_models_path.is_file() else None
         )
         pert = SimPerturbation(sc_hazard_multiplier=data.sc_hazard_multiplier)
-        return forecast_live_field_rust(
+        fc = forecast_live_field_rust(
             data.grid,
             models_json_override=models_json,
             n_rollouts=data.n_rollouts,
             seed=data.seed,
             perturbation=pert,
         )
+        live_models = _get_live_models()
+        if live_models.set_transformer is not None:
+            fc = live_models.set_transformer.refine_forecast(data.grid, fc, blend_weight=0.5)
+        return fc
 
     @websocket("/ws/live/openf1")
     async def ws_live_openf1(socket: WebSocket[object, object, State]) -> None:

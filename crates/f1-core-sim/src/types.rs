@@ -101,11 +101,29 @@ pub struct SimInitialGrid {
     pub rain_transition_prob: f64,
     #[serde(default = "default_dry_trans")]
     pub dry_transition_prob: f64,
+    #[serde(default = "default_viable_laps")]
+    pub viable_laps_dry: [f64; 3],
+    #[serde(default)]
+    pub wetness_state: i32,
+    #[serde(default = "default_wet_trans_matrix")]
+    pub wet_trans_matrix: [[f64; 3]; 3],
     pub cars: Vec<SimCarInitialState>,
 }
 
 fn default_dry_trans() -> f64 {
     0.03
+}
+
+fn default_viable_laps() -> [f64; 3] {
+    [22.0, 32.0, 42.0]
+}
+
+fn default_wet_trans_matrix() -> [[f64; 3]; 3] {
+    [
+        [0.996, 0.003, 0.001],
+        [0.140, 0.780, 0.080],
+        [0.015, 0.095, 0.890],
+    ]
 }
 
 fn default_overtake_rate() -> f64 {

@@ -21,11 +21,11 @@ const TWO_COMPOUND_FINAL_STOP_LAPS: f64 = 25.0;
 const DRY_COMPOUNDS: [&str; 3] = ["SOFT", "MEDIUM", "HARD"];
 
 #[inline]
-fn viable_laps_for_code(cc: i32) -> f64 {
+fn viable_laps_for_code(cc: i32, circuit_viable: &[f64; 3]) -> f64 {
     match cc {
-        0 => 22.0,
-        1 => 32.0,
-        2 => 42.0,
+        0 => circuit_viable[0],
+        1 => circuit_viable[1],
+        2 => circuit_viable[2],
         _ => 26.0,
     }
 }
@@ -136,8 +136,9 @@ impl CrnWorkspace {
                 .copied()
                 .unwrap_or(0.06);
             let fresh_mean = match car.latent_pace_s {
-                Some(lp) if is_dry && lp > 40.0 => lp + comp_off,
-                _ => (car.alpha_mean + car.beta_mean * age0) - pooled_init * age0,
+                Some(lp) if lp > 40.0 => lp + comp_off,
+                _ if is_dry => (car.alpha_mean + car.beta_mean * age0) - pooled_init * age0,
+                _ => car.alpha_mean,
             };
             let pace_now_var = var_a + age0 * age0 * var_b + 2.0 * age0 * cov_ab;
             let fresh_sd = pace_now_var.max(1e-4).sqrt().min(0.12);
@@ -154,7 +155,7 @@ impl CrnWorkspace {
                 let idx = r * n_cars + c_idx;
                 alpha_draws[idx] = a;
                 beta_init_draws[idx] = b;
-                alpha_fresh_draws[idx] = if is_dry {
+                alpha_fresh_draws[idx] = if is_dry || car.latent_pace_s.is_some_and(|lp| lp > 40.0) {
                     fresh_mean + corr * stint1_resid + ortho_sd * z_fresh
                 } else {
                     a
@@ -556,8 +557,15 @@ fn run_coupled_rollouts_raw(
 
         let mut neut_rem: i32 = if grid.is_neutralized_now { 2 } else { 0 };
         let mut neut_kind: i32 = if grid.is_neutralized_now { 2 } else { 0 };
-        let mut rainfall_now: i32 = grid.rainfall;
-        let mut active_wet_weather: bool = heavy_rain_init;
+        let mut wet_state: i32 = if grid.wetness_state > 0 {
+            grid.wetness_state.clamp(0, 2)
+        } else if grid.rainfall > 0 && heavy_rain_init {
+            2
+        } else if grid.rainfall > 0 || heavy_rain_init {
+            1
+        } else {
+            0
+        };
         let mut prev_sc_cnt: i32 = grid.prev_sc_count;
         let mut last_sc_lap: Option<i32> = if grid.prev_sc_count > 0 {
             grid.laps_since_sc.map(|d| grid.decision_lap - d)
@@ -577,18 +585,26 @@ fn run_coupled_rollouts_raw(
             let step_rl = r * crn.n_laps + step;
             let step_rlc = step_rl * n_cars;
 
-            // 0. Markov rainfall transition.
-            if rainfall_now == 0 && grid.rain_transition_prob > 0.0 {
-                if (crn.u_weather[step_rl] as f64) < grid.rain_transition_prob {
-                    rainfall_now = 1;
-                    active_wet_weather = true;
+            // 0. 3-state Markov wetness transition (0=DRY, 1=DAMP_CROSSOVER, 2=WET).
+            let u_w = crn.u_weather[step_rl] as f64;
+            if wet_state == 0 {
+                if grid.rain_transition_prob > 0.0 && u_w < grid.rain_transition_prob {
+                    wet_state = if u_w < 0.35 * grid.rain_transition_prob { 2 } else { 1 };
                 }
-            } else if rainfall_now == 1 && grid.dry_transition_prob > 0.0 {
-                if (crn.u_weather[step_rl] as f64) < grid.dry_transition_prob {
-                    rainfall_now = 0;
-                    active_wet_weather = false;
+            } else {
+                let row = &grid.wet_trans_matrix[wet_state.clamp(0, 2) as usize];
+                let p0 = row[0].clamp(0.0, 1.0);
+                let p1 = row[1].clamp(0.0, 1.0);
+                if u_w < p0 {
+                    wet_state = 0;
+                } else if u_w < p0 + p1 {
+                    wet_state = 1;
+                } else {
+                    wet_state = 2;
                 }
             }
+            let rainfall_now: i32 = if wet_state == 2 { 1 } else { 0 };
+            let active_wet_weather: bool = wet_state == 2;
 
             // 2a. Lap-start ordering, gaps, and pack tightness (used by SC-HAWKES v2).
             for (idx, item) in order.iter_mut().enumerate() {
@@ -746,8 +762,8 @@ fn run_coupled_rollouts_raw(
                     if laps_rem <= 4.0 && used_two && !is_neut && !weather_switch {
                         continue;
                     }
-                    let mut base_p_pit = match models.and_then(|m| m.pm2.as_ref()) {
-                        Some(pm2) => {
+                    let mut base_p_pit = if models.is_some_and(|m| m.has_pit_model()) {
+                        let m_ref = models.expect("checked is_some_and");
                             let cc = comp_code[c_i];
                             let pos_s = inv_order[c_i];
                             let rival_ahead_pitted = if pos_s > 0
@@ -813,7 +829,7 @@ fn run_coupled_rollouts_raw(
                             };
                             let stops_comp_now = (stint_num[c_i] - 1.0).max(0.0);
                             let proj_end_age = tyre_age[c_i] + laps_rem;
-                            let viable_ceil = viable_laps_for_code(cc);
+                            let viable_ceil = viable_laps_for_code(cc, &grid.viable_laps_dry);
                             let viable_flag = if (used_two || cc >= 3) && proj_end_age <= viable_ceil {
                                 1.0
                             } else {
@@ -860,20 +876,22 @@ fn run_coupled_rollouts_raw(
                                 u_threat,
                                 min_pack_dist.clamp(0.0, 20.0),
                             ];
-                            pm2.predict_proba(&feat)
-                        }
-                        None => fallback_rival_pit_prob(
+                            m_ref.predict_pit_proba(&feat).unwrap_or(0.0)
+                    } else {
+                        fallback_rival_pit_prob(
                             tyre_age[c_i],
                             comp_code[c_i],
                             used_two,
                             laps_rem,
                             is_neut,
-                        ),
+                        )
                     };
-                    if active_wet_weather && comp_code[c_i] <= 2 {
+                    if wet_state == 2 && comp_code[c_i] <= 2 {
+                        base_p_pit = base_p_pit.max(0.65);
+                    } else if wet_state == 0 && comp_code[c_i] >= 3 {
                         base_p_pit = base_p_pit.max(0.55);
-                    } else if grid.rainfall > 0 && !active_wet_weather && comp_code[c_i] >= 3 {
-                        base_p_pit = base_p_pit.max(0.25);
+                    } else if wet_state == 1 && grid.rainfall == 0 && comp_code[c_i] >= 3 {
+                        base_p_pit = base_p_pit.max(0.22);
                     }
                     let p_pit = (base_p_pit * cal.pit_prob_scale * pert.rival_pit_multiplier)
                         .clamp(0.0, 1.0);
@@ -918,8 +936,12 @@ fn run_coupled_rollouts_raw(
                     tyre_age[c_i]
                 };
                 eff_age[c_i] = ea;
-                let rain_slick_pen = if active_wet_weather && comp_code[c_i] <= 2 {
-                    4.5
+                let rain_slick_pen = if wet_state == 2 && comp_code[c_i] <= 2 {
+                    5.0
+                } else if wet_state == 0 && comp_code[c_i] >= 3 {
+                    3.2
+                } else if wet_state == 1 {
+                    if comp_code[c_i] <= 2 { 0.9 } else { 0.35 }
                 } else {
                     0.0
                 };
@@ -1007,24 +1029,26 @@ fn run_coupled_rollouts_raw(
                         grid.circuit_overtake_rate,
                         in_drs,
                     );
-                    let p_pass = match models.and_then(|m| m.om1.as_ref()) {
-                        Some(om1) => {
-                            let x_ov: [f64; 11] = [
-                                gap_b,
-                                pace_b,
-                                age_d_b,
-                                comp_d_b,
-                                spd_d_b,
-                                in_drs,
-                                def_gap_ahead,
-                                if gap_b <= 1.0 { 1.0 } else { 0.0 },
-                                grid.circuit_overtake_rate,
-                                lap_frac,
-                                rainfall_now as f64,
-                            ];
-                            shift_binary_prob(om1.predict_proba(&x_ov), cal.overtake_logit_shift)
-                        }
-                        None => shift_binary_prob(fb_pass, cal.overtake_logit_shift),
+                    let p_pass = if let Some(m_ref) = models.filter(|m| m.om1_cb.is_some() || m.om1.is_some()) {
+                        let x_ov: [f64; 11] = [
+                            gap_b,
+                            pace_b,
+                            age_d_b,
+                            comp_d_b,
+                            spd_d_b,
+                            in_drs,
+                            def_gap_ahead,
+                            if gap_b <= 1.0 { 1.0 } else { 0.0 },
+                            grid.circuit_overtake_rate,
+                            lap_frac,
+                            rainfall_now as f64,
+                        ];
+                        shift_binary_prob(
+                            m_ref.predict_overtake_proba(&x_ov).unwrap_or(fb_pass),
+                            cal.overtake_logit_shift,
+                        )
+                    } else {
+                        shift_binary_prob(fb_pass, cal.overtake_logit_shift)
                     };
                     let delay = match models.and_then(|m| m.db0.as_ref()) {
                         Some(db0) => db0.predict(&[gap_b, pace_b]).clamp(0.0, 2.5),
@@ -1108,8 +1132,9 @@ fn run_coupled_rollouts_raw(
                         let used_two =
                             (used_soft[c_i] as i32 + used_med[c_i] as i32 + used_hard[c_i] as i32)
                                 >= 2;
-                        let mut probs = match models.and_then(|m| m.cm1.as_ref()) {
-                            Some(cm1) => {
+                        let mut probs =
+                            if let Some(m_ref) = models.filter(|m| m.cm1_cb.is_some() || m.cm1.is_some())
+                            {
                                 let x_cm: [f64; 17] = [
                                     if prev_comp == 0 { 1.0 } else { 0.0 },
                                     if prev_comp == 1 { 1.0 } else { 0.0 },
@@ -1129,10 +1154,12 @@ fn run_coupled_rollouts_raw(
                                     (rem_med[c_i].max(0)) as f64,
                                     (rem_hard[c_i].max(0)) as f64,
                                 ];
-                                cm1.predict_compound_probs(&x_cm)
-                            }
-                            None => [0.20_f64, 0.35, 0.45],
-                        };
+                                m_ref
+                                    .predict_compound_probs(&x_cm)
+                                    .unwrap_or([0.20_f64, 0.35, 0.45])
+                            } else {
+                                [0.20_f64, 0.35, 0.45]
+                            };
                         if rainfall_now == 0
                             && laps_rem <= TWO_COMPOUND_FINAL_STOP_LAPS
                             && !used_two
@@ -1189,14 +1216,22 @@ fn run_coupled_rollouts_raw(
                     if prev_comp >= 3 && new_c <= 2 {
                         let curr_pace = alpha_curr[c_i] + beta_curr[c_i] * eff_age[c_i];
                         let drying_prog = (((ln - grid.decision_lap) as f64) / 5.0).clamp(0.20, 1.0);
-                        let crossover_shift = if rainfall_now == 0 {
-                            0.55 * grid.wet_to_dry_pace_gain_s * drying_prog
+                        let crossover_shift = if wet_state == 0 {
+                            grid.wet_to_dry_pace_gain_s
+                        } else if wet_state == 1 {
+                            0.65 * grid.wet_to_dry_pace_gain_s * drying_prog
                         } else {
                             1.8
                         };
                         let wet_next = curr_pace + crossover_shift + comp_off_shifted[nu];
-                        alpha_curr[c_i] = wet_next;
-                        alpha_fresh[c_i] = wet_next - comp_off_shifted[nu];
+                        let dry_prior = alpha_fresh[c_i] + comp_off_shifted[nu];
+                        let blended = if grid.cars[c_i].latent_pace_s.is_some() && wet_state <= 1 {
+                            0.45 * dry_prior + 0.55 * wet_next
+                        } else {
+                            wet_next
+                        };
+                        alpha_curr[c_i] = blended;
+                        alpha_fresh[c_i] = blended - comp_off_shifted[nu];
                         init_comp_off[c_i] = 0.0;
                     } else if new_c >= 3 && prev_comp <= 2 {
                         alpha_curr[c_i] = alpha_fresh[c_i] + 3.0;
@@ -2422,6 +2457,13 @@ mod tests {
             laps_since_sc: None,
             rain_transition_prob: 0.0,
             dry_transition_prob: 0.03,
+            viable_laps_dry: [22.0, 32.0, 42.0],
+            wetness_state: if rainfall > 0 { 2 } else { 0 },
+            wet_trans_matrix: [
+                [0.996, 0.003, 0.001],
+                [0.140, 0.780, 0.080],
+                [0.015, 0.095, 0.890],
+            ],
             cars,
         }
     }

@@ -8,6 +8,7 @@ train (2023-2024) -> unseen holdout (2025, 2026) split with zero leakage.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
@@ -63,9 +64,9 @@ class FrontierPaceModels:
     """Fitted CQR quantile triplet + Neural Residual MLP for a target horizon."""
 
     horizon: int
-    q10: HistGradientBoostingRegressor
-    q50: HistGradientBoostingRegressor
-    q90: HistGradientBoostingRegressor
+    q10: Any
+    q50: Any
+    q90: Any
     mlp: Pipeline
     mlp_oof_std: float
 
@@ -133,6 +134,34 @@ def _winkler_score(y_true: float, lo: float, hi: float, alpha: float = 0.20) -> 
     return width
 
 
+def _make_quantile_reg(alpha: float, seed: int, prefer_catboost: bool = True) -> Any:  # noqa: ANN401
+    if prefer_catboost:
+        try:
+            cb = __import__("catboost")
+            return cb.CatBoostRegressor(
+                loss_function=f"Quantile:alpha={alpha:.2f}",
+                depth=4,
+                l2_leaf_reg=6.0,
+                learning_rate=0.05,
+                iterations=180,
+                random_seed=seed,
+                thread_count=4,
+                verbose=0,
+            )
+        except ImportError:
+            pass
+    return HistGradientBoostingRegressor(
+        loss="quantile",
+        quantile=alpha,
+        max_depth=4,
+        min_samples_leaf=45,
+        learning_rate=0.04,
+        max_iter=120,
+        l2_regularization=4.0,
+        random_state=seed,
+    )
+
+
 def benchmark_frontier_pace_models(
     train_races: list[RaceData],
     holdout_2025: list[RaceData],
@@ -140,41 +169,15 @@ def benchmark_frontier_pace_models(
     priors: PriorParams,
     horizon: int = 1,
     seed: int = 42,
+    prefer_catboost: bool = True,
 ) -> tuple[FrontierPaceModels, FrontierPaceBenchmarkReport]:
     """Fit CQR & Neural MLP on train_races and benchmark vs ML-1 on unseen 2025/2026."""
     x_tr, y_tr, _, _ = _collect_horizon_dataset(train_races, priors, horizon=horizon)
     with threadpool_limits(limits=1):
         ml1_bundle: HybridPaceBundle = fit_hybrid_residual_models(train_races, priors)
-        q10 = HistGradientBoostingRegressor(
-            loss="quantile",
-            quantile=0.10,
-            max_depth=4,
-            min_samples_leaf=45,
-            learning_rate=0.04,
-            max_iter=120,
-            l2_regularization=4.0,
-            random_state=seed,
-        ).fit(x_tr, y_tr)
-        q50 = HistGradientBoostingRegressor(
-            loss="quantile",
-            quantile=0.50,
-            max_depth=4,
-            min_samples_leaf=45,
-            learning_rate=0.04,
-            max_iter=120,
-            l2_regularization=4.0,
-            random_state=seed,
-        ).fit(x_tr, y_tr)
-        q90 = HistGradientBoostingRegressor(
-            loss="quantile",
-            quantile=0.90,
-            max_depth=4,
-            min_samples_leaf=45,
-            learning_rate=0.04,
-            max_iter=120,
-            l2_regularization=4.0,
-            random_state=seed,
-        ).fit(x_tr, y_tr)
+        q10 = _make_quantile_reg(0.10, seed, prefer_catboost=prefer_catboost).fit(x_tr, y_tr)
+        q50 = _make_quantile_reg(0.50, seed, prefer_catboost=prefer_catboost).fit(x_tr, y_tr)
+        q90 = _make_quantile_reg(0.90, seed, prefer_catboost=prefer_catboost).fit(x_tr, y_tr)
 
         mlp = Pipeline(
             [

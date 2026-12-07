@@ -15,9 +15,11 @@ from f1_core.core.penalties import CausalPenaltyTracker
 from f1_core.core.snapshot import classify_track_status_event
 from f1_core.core.types import DRY_COMPOUNDS, WET_COMPOUNDS, LapRecord, RaceData
 from f1_core.ingest.loader import build_event_stream
+from f1_core.ingest.manifest import resolve_race_dir
 from f1_core.ingest.practice import compute_weekend_tyre_allocation, load_practice_priors
 from f1_core.ingest.schemas import load_laps_json
 from f1_core.models.dnf_hazard import DNFHazardModelBundle
+from f1_core.models.ml7_pace import ML7PaceBundle, _StintSeqTracker
 from f1_core.models.overtake import OvertakeModelBundle
 from f1_core.models.pace_bayes import HierarchicalOnlineForecaster, PriorParams
 from f1_core.models.pit_policy import (
@@ -27,6 +29,7 @@ from f1_core.models.pit_policy import (
     DryCompound,
     PitPolicyBundle,
 )
+from f1_core.models.prerace_priors import CircuitPreRacePriors
 from f1_core.models.sc_hazard import SCHazardModelBundle
 from f1_core.models.sc_timing import SCTimingModelBundle
 
@@ -118,6 +121,15 @@ class SimInitialGrid(BaseModel):
     laps_since_sc: int | None = Field(default=None, ge=0)
     rain_transition_prob: float = Field(default=0.0, ge=0.0, le=0.2, allow_inf_nan=False)
     dry_transition_prob: float = Field(default=0.03, ge=0.0, le=0.2, allow_inf_nan=False)
+    viable_laps_dry: list[float] = Field(default_factory=lambda: [22.0, 32.0, 42.0])
+    wetness_state: int = Field(default=0, ge=0, le=2)
+    wet_trans_matrix: list[list[float]] = Field(
+        default_factory=lambda: [
+            [0.996, 0.003, 0.001],
+            [0.140, 0.780, 0.080],
+            [0.015, 0.095, 0.890],
+        ]
+    )
     cars: list[SimCarInitialState] = Field(min_length=2)
 
 
@@ -346,6 +358,10 @@ class SimCalibrationParams(BaseModel):
     prerace_pts_temp: float = Field(default=1.0, gt=0.2, le=4.0)
     live_trackpos_blend: float = Field(default=0.0, ge=0.0, le=0.6)
     live_trackpos_tau: float = Field(default=8.0, ge=2.0, le=30.0)
+    ml7_pace_blend: float = Field(default=0.0, ge=0.0, le=1.0)
+    set_transformer_blend: float = Field(default=0.0, ge=0.0, le=1.0)
+    prerace_elo_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    prerace_use_circuit_ret: bool = True
     hist_grid_win_prior: list[float] | None = None
     hist_grid_pod_prior: list[float] | None = None
     hist_grid_pts_prior: list[float] | None = None
@@ -421,6 +437,8 @@ class SimModelBundle:
     sc_timing: SCTimingModelBundle | None = None
     dnf_hazard: DNFHazardModelBundle | None = None
     sim_cal: SimCalibrationParams | None = None
+    ml7_pace: ML7PaceBundle | None = None
+    prerace_priors: CircuitPreRacePriors | None = None
 
 
 @dataclass(frozen=True)
@@ -464,6 +482,8 @@ def build_sim_grid_at_lap(
     circuit_sc_rate: float = 0.03,
     use_practice_priors: bool = True,
     dnf_hazard: DNFHazardModelBundle | None = None,
+    ml7_pace: ML7PaceBundle | None = None,
+    ml7_pace_blend: float = 0.35,
 ) -> SimInitialGrid:
     """Rewind a race strictly causally to decision_lap and emit a validated SimInitialGrid.
 
@@ -490,6 +510,12 @@ def build_sim_grid_at_lap(
     stream = build_event_stream(race, data_dir)
     m1 = HierarchicalOnlineForecaster(priors, pooling_mode="team_adaptive")
     m1.reset(race.circuit)
+    seq_tracker = (
+        _StintSeqTracker.for_race(priors, race.circuit, race.total_laps)
+        if ml7_pace is not None
+        else None
+    )
+    ml7_obs_by_drv: dict[int, tuple[np.ndarray, np.ndarray, float, float]] = {}
     penalties = CausalPenaltyTracker()
 
     latest_lap: dict[int, LapRecord] = {}
@@ -519,6 +545,7 @@ def build_sim_grid_at_lap(
     seen_race_stints: set[tuple[int, int]] = set()
     rain_samples = 0
     total_weather_samples = 0
+    last_rain_lap = -99
 
     for ev in stream:
         if ev.event_ts > cutoff_ts:
@@ -531,6 +558,9 @@ def build_sim_grid_at_lap(
             total_weather_samples += 1
             if rainfall > 0:
                 rain_samples += 1
+                last_rain_lap = max(
+                    last_rain_lap, max((lp.lap_number for lp in latest_lap.values()), default=1)
+                )
         elif isinstance(ev, RaceControlEvent):
             prev_status = track_status
             next_status = classify_track_status_event(ev.message, ev.flag, prev_status)
@@ -556,7 +586,18 @@ def build_sim_grid_at_lap(
         elif isinstance(ev, LapEvent):
             lp = ev.lap
             m1.observe(lp)
+            if seq_tracker is not None:
+                obs_seq = seq_tracker.observe(lp)
+                if obs_seq is not None:
+                    ml7_obs_by_drv[lp.driver_number] = (
+                        obs_seq[0],
+                        obs_seq[1],
+                        obs_seq[2],
+                        obs_seq[3],
+                    )
             dn = lp.driver_number
+            if lp.rainfall > 0:
+                last_rain_lap = max(last_rain_lap, lp.lap_number)
             latest_lap[dn] = lp
             if (dn, lp.stint_number) not in seen_race_stints:
                 seen_race_stints.add((dn, lp.stint_number))
@@ -629,11 +670,7 @@ def build_sim_grid_at_lap(
         if causal_clean_laps
         else 90.0
     )
-    race_dir = (
-        data_dir / f"{race.spec.year}_{race.spec.session_key}_{race.circuit.replace(' ', '_')}"
-        if data_dir is not None
-        else None
-    )
+    race_dir = resolve_race_dir(race.spec, data_dir) if data_dir is not None else None
     weekend_alloc = compute_weekend_tyre_allocation(race_dir) if use_practice_priors else {}
     quali_gaps = _load_causal_quali_gaps(race_dir) if use_practice_priors else {}
     field_neutral_vals = [v[0] for d in latest_lap if (v := m1.persistent_pace(d)) is not None]
@@ -664,6 +701,24 @@ def build_sim_grid_at_lap(
         for c, vals in wet_comp_samples.items()
     }
 
+    # Batch-score ML-7 v3 multi-horizon adjustments once at cutoff for all active cars.
+    ml7_adj_by_drv: dict[int, tuple[float, float]] = {}  # dn -> (alpha_delta_h5, slope_est)
+    if ml7_pace is not None and ml7_obs_by_drv and ml7_pace_blend > 0.0:
+        dns_b = sorted(ml7_obs_by_drv)
+        seqs_b = np.stack([ml7_obs_by_drv[d][0] for d in dns_b])
+        ctxs_b = np.stack([ml7_obs_by_drv[d][1] for d in dns_b])
+        mu_b, _ = ml7_pace.predict_batch(seqs_b, ctxs_b)
+        for i, d in enumerate(dns_b):
+            _, _, m1_h1, m1_h5 = ml7_obs_by_drv[d]
+            p1 = m1_h1 + float(mu_b[i, 0])
+            p5 = m1_h5 + float(mu_b[i, 2])
+            slope_est = ((p5 - p1) / 4.0) + priors.fuel_burn_s_per_lap
+            ml7_adj_by_drv[d] = (
+                float(np.clip(mu_b[i, 2], -1.8, 1.8)),
+                float(np.clip(slope_est, -0.04, 0.25)),
+            )
+
+    raw_car_rows: list[tuple[float, int, SimCarInitialState, int, float, float]] = []
     for dn, lp in sorted(latest_lap.items()):
         if lp.lap_number < min_active_lap:
             continue
@@ -741,6 +796,10 @@ def build_sim_grid_at_lap(
             )
             w_slope = min(1.0, max(0.0, float(stint_clean_n - 3)) / 7.0)
             beta_m = float(w_slope * beta_m + (1.0 - w_slope) * pooled_b)
+            if dn in ml7_adj_by_drv and ml7_pace_blend > 0.0 and eff_comp == lp.compound:
+                d_alpha_5, ml7_slope = ml7_adj_by_drv[dn]
+                alpha_m = float(alpha_m + 0.5 * ml7_pace_blend * d_alpha_5)
+                beta_m = float((1.0 - ml7_pace_blend) * beta_m + ml7_pace_blend * ml7_slope)
         elif eff_comp in WET_COMPOUNDS:
             wet_ref = wet_comp_ref.get(
                 eff_comp, fallback_lap_s + priors.fuel_burn_s_per_lap * float(decision_lap)
@@ -755,6 +814,7 @@ def build_sim_grid_at_lap(
                 )
             )
             beta_m = float(np.clip(beta_m, -0.04, 0.08))
+            alpha_s = max(alpha_s, 0.70)
 
         if eff_comp in WET_COMPOUNDS or rainfall > 0:
             alpha_s = max(alpha_s, 0.65)
@@ -818,42 +878,92 @@ def build_sim_grid_at_lap(
             else 0.0
         )
 
-        active_cars.append(
-            SimCarInitialState(
-                driver_number=dn,
-                driver_code=lp.driver_code,
-                team_name=lp.team_name,
-                lap_number=decision_lap,
-                cum_time_s=cum_t,
-                compound=eff_comp,
-                tyre_age=eff_age,
-                stint_number=eff_stint,
-                stops_completed=stops_completed.get(dn, 0),
-                used_soft="SOFT" in used,
-                used_medium="MEDIUM" in used,
-                used_hard="HARD" in used,
-                used_wet_ever=dn in used_wet_drivers,
-                start_compound=start_comp.get(dn, lp.compound),
-                alpha_mean=alpha_m if math.isfinite(alpha_m) else fallback_lap_s,
-                alpha_std=alpha_s,
-                beta_mean=beta_m,
-                beta_std=beta_s,
-                alpha_beta_cov=ab_cov,
-                unserved_penalty_s=penalties.unserved_seconds(dn),
-                has_unserved_drive_through=penalties.has_unserved_drive_through(dn),
-                st_speed_kph=st_kph,
-                pace_drop_last_3=pace_drop_3,
-                stuck_in_traffic_laps=stuck_laps.get(dn, 0),
-                last_pit_lap=last_pit_lap.get(dn, -99),
-                latent_pace_s=latent_pace_val,
-                dnf_rate_per_lap=dnf_rate,
-                rem_new_soft=rem_soft,
-                rem_new_medium=rem_med,
-                rem_new_hard=rem_hard,
-            )
+        car_obj = SimCarInitialState(
+            driver_number=dn,
+            driver_code=lp.driver_code,
+            team_name=lp.team_name,
+            lap_number=decision_lap,
+            cum_time_s=cum_t,
+            compound=eff_comp,
+            tyre_age=eff_age,
+            stint_number=eff_stint,
+            stops_completed=stops_completed.get(dn, 0),
+            used_soft="SOFT" in used,
+            used_medium="MEDIUM" in used,
+            used_hard="HARD" in used,
+            used_wet_ever=dn in used_wet_drivers,
+            start_compound=start_comp.get(dn, lp.compound),
+            alpha_mean=alpha_m if math.isfinite(alpha_m) else fallback_lap_s,
+            alpha_std=alpha_s,
+            beta_mean=beta_m,
+            beta_std=beta_s,
+            alpha_beta_cov=ab_cov,
+            unserved_penalty_s=penalties.unserved_seconds(dn),
+            has_unserved_drive_through=penalties.has_unserved_drive_through(dn),
+            st_speed_kph=st_kph,
+            pace_drop_last_3=pace_drop_3,
+            stuck_in_traffic_laps=stuck_laps.get(dn, 0),
+            last_pit_lap=last_pit_lap.get(dn, -99),
+            latent_pace_s=latent_pace_val,
+            dnf_rate_per_lap=dnf_rate,
+            rem_new_soft=rem_soft,
+            rem_new_medium=rem_med,
+            rem_new_hard=rem_hard,
         )
+        pooled_c = float(
+            pooled_slope_mean.get(eff_comp, priors.global_compound_slope_mean.get(eff_comp, 0.06))
+        )
+        raw_car_rows.append((cum_t, dn, car_obj, stint_clean_n, pace_drop_3, pooled_c))
 
-    active_cars.sort(key=lambda c: (c.cum_time_s, c.driver_number))
+    raw_car_rows.sort(key=lambda r: (r[0], r[1]))
+    # Compute causal wetness state (0=DRY, 1=DAMP_CROSSOVER, 2=WET) across active cars.
+    n_wet_cars = sum(1 for _, _, co, _, _, _ in raw_car_rows if co.compound in WET_COMPOUNDS)
+    wet_car_frac = float(n_wet_cars / max(len(raw_car_rows), 1))
+    if rainfall > 0 or wet_car_frac >= 0.70:
+        wetness_state = 2
+    elif wet_car_frac >= 0.08 or (rain_samples > 0 and max_seen_lap - last_rain_lap <= 4):
+        wetness_state = 1
+    else:
+        wetness_state = 0
+
+    # Pace-management guard: leaders running in clean air (>=2.0s buffer ahead of P+1) on dry
+    # tyres without an active tyre cliff should not have inflated degradation slopes.
+    active_cars = []
+    for pos_idx, (_, _, co, s_clean_n, p_drop3, pooled_c) in enumerate(raw_car_rows):
+        upd: dict[str, object] = {}
+        if wetness_state == 1 and co.alpha_std < 0.85:
+            upd["alpha_std"] = 0.85
+        gap_behind = (
+            raw_car_rows[pos_idx + 1][0] - co.cum_time_s
+            if pos_idx + 1 < len(raw_car_rows)
+            else 15.0
+        )
+        if (
+            pos_idx < 5
+            and gap_behind >= 2.0
+            and co.compound in DRY_COMPOUNDS
+            and s_clean_n >= 4
+            and p_drop3 < 0.55
+        ):
+            capped_b = float(np.clip(co.beta_mean, -0.02, pooled_c + 0.032))
+            if abs(capped_b - co.beta_mean) > 1e-6:
+                upd["beta_mean"] = capped_b
+        active_cars.append(co.model_copy(update=upd) if upd else co)
+
+    viable_dry = (
+        dnf_hazard.viable_laps_for_circuit(race.circuit)
+        if dnf_hazard is not None
+        else [22.0, 32.0, 42.0]
+    )
+    wet_mat = (
+        dnf_hazard.wet_trans_matrix
+        if dnf_hazard is not None
+        else [
+            [0.996, 0.003, 0.001],
+            [0.140, 0.780, 0.080],
+            [0.015, 0.095, 0.890],
+        ]
+    )
     pit_lane_loss = float(
         priors.pit_lane_median_by_circuit.get(race.circuit, priors.pit_lane_global_median)
     )
@@ -916,5 +1026,8 @@ def build_sim_grid_at_lap(
         laps_since_sc=laps_since_sc_val,
         rain_transition_prob=rain_trans,
         dry_transition_prob=dry_trans,
+        viable_laps_dry=viable_dry,
+        wetness_state=wetness_state,
+        wet_trans_matrix=wet_mat,
         cars=active_cars,
     )

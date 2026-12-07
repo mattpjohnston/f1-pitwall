@@ -32,15 +32,19 @@ const MODEL_NOTES: Record<string, string> = {
   "ML-7 Neural Sequence Residual (MLP vs ML-1)":
     "A 64-32 ReLU neural network had higher MAE than regularized boosted trees in both 2025 and 2026 and did not ship.",
   "ML-8 Safety Car Timing (SC-HAWKES)":
-    "Discrete-time self-exciting survival model that forecasts per-lap Safety Car probability, most likely lap, pack compression, and post-restart clustering. Beat constant, circuit-only, and tree baselines in both 2025 and 2026.",
+    "Discrete-time self-exciting survival model that forecasts per-lap Safety Car probability, most likely lap, pack compression, and post-restart clustering. Beat constant, circuit-only, and tree baselines across 2018–2024 cross-validation as well as 2025 and 2026.",
+  "Sim20 Calibrated Race Forecast (v3)":
+    "Expanded 142-race simulator calibrated strictly out-of-fold on pre-2025 seasons, adding circuit overtaking elasticity, 3-state wet/dry track transitions, circuit tyre wear limits, and a 5-seed multi-car attention refiner. Beat both the previous v2 release and track-order baselines across every unseen 2025 and 2026 checkpoint.",
+  "ML-7 v3 Sequence Pace (MultiScaleGRU)":
+    "Multi-horizon convolutional and recurrent stint-sequence model trained on 100,301 pre-2025 laps. Lowered 5-lap pace error over the Kalman filter across CV, 2025, and 2026 for live strategy timing, while pre-2025 OOF checks kept long-horizon full-GP simulation purely on the Kalman car-pace state.",
+  "Multi-Car SetTransformerV2 Blend":
+    "Permutation-invariant 20-car attention refiner trained on 1,136 simulated race snapshots and blended 50/50 with the physics rollout. Cut win log-loss by ~0.20 and improved podium Brier and Top-1 accuracy across both unseen 2025 and 2026 seasons.",
+  "NeuralHawkesV2 SC Timing":
+    "Causal recurrent residual over the Safety Car Hawkes timing model trained across 142 pre-2025 races using strictly prior-lap features (<= lap - 1). Beat the parametric survival model on CV, 2025, and 2026 holdouts.",
+  "Pre-Race Trailing Form ELO":
+    "Honest negative finding: adding trailing 150-day pre-race driver and constructor grid-gain offsets improved pre-2025 CV slightly but degraded Lap-0 win log-loss in both unseen 2025 and the 2026 regulation reset. Kept disabled (0.0 weight) in production in favor of weekend Qualifying, FP2, and circuit retention priors.",
   "Sim20 Calibrated Race Forecast (v2)":
-    "Full-field Monte Carlo simulator calibrated out-of-fold on pre-2025 seasons with persistent driver pace, budget-aware pit triggers, empirical reliability attrition, and wet/dry transitions. Outperforms track-position baselines across both unseen seasons.",
-  "ML-7 v2 Sequence Pace (Conv1D+GRU)":
-    "Convolutional and recurrent stint-sequence model trained on pre-2025 laps with calibrated spread. Improved 5-lap pace error over the Kalman filter in both 2025 and the 2026 regulation shift.",
-  "Multi-Car Set-Transformer":
-    "Permutation-invariant attention model trained directly on 20-car snapshots to predict finish distributions. Rejected because 230 training snapshots were too small to beat full lap-by-lap race simulation.",
-  "Neural Marked-Hawkes SC Timing":
-    "Sequence neural timing model evaluated against the parametric Safety Car survival model. Rejected under pre-2025 cross-validation so the simpler interpretable survival model remained in production.",
+    "Previous 46-race Monte Carlo release retained in archive logs for direct v3 before/after comparison.",
 };
 
 const s = stylex.create({
@@ -235,13 +239,14 @@ function BenchmarksPage() {
             Grand Prix
           </h1>
           <p {...stylex.attrs(s.lead)}>
-            Pitwall trains every model on {manifest()?.n_races_train ?? 46}{" "}
-            races from 2023 and 2024 (plus 2018–2022 historical race context),
-            then scores it on two unseen seasons:{" "}
+            Pitwall trains every model on up to{" "}
+            {manifest()?.n_races_train ?? 142} Grand Prix from 2018 through 2024
+            (with temporal window selection locked by pre-2025
+            cross-validation), then scores it on two strict unseen holdouts:{" "}
             {manifest()?.n_races_2025 ?? 24} races in 2025 and{" "}
             {manifest()?.n_races_2026 ?? 22} races after the 2026 regulation
-            change. When a statistical baseline beats an ML model out of sample,
-            the baseline ships instead.
+            change. When a simpler baseline or weekend-only prior beats a
+            candidate out of sample, the simpler model ships instead.
           </p>
         </header>
 
@@ -254,7 +259,7 @@ function BenchmarksPage() {
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>{m().n_races_train}</div>
                 <div {...stylex.attrs(s.statLbl)}>
-                  Training races, 2023 and 2024
+                  Training races, 2018–2024
                 </div>
               </div>
               <div {...stylex.attrs(s.statCell)}>

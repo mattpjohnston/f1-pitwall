@@ -220,6 +220,7 @@ def sweep_joint_rust(
     stop2_compounds: list[DryCompound] | None = None,
     *,
     models: SimModelBundle | None = None,
+    models_json_override: str | None = None,
     n_rollouts: int = 300,
     seed: int = 42,
     top_k: int = 8,
@@ -242,7 +243,9 @@ def sweep_joint_rust(
         n_rollouts=n_rollouts,
         seed=seed,
         top_k=top_k,
-        models_json=_models_to_json(models),
+        models_json=models_json_override
+        if models_json_override is not None
+        else _models_to_json(models),
     )
     return _JOINT_LIST_ADAPTER.validate_json(raw)
 

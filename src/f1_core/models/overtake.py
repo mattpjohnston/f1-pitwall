@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
@@ -504,6 +505,10 @@ class OvertakeModelBundle:
     pass_logit_bias: float = 0.0
     base_logit_scale: float = 1.0
     base_logit_bias: float = 0.0
+    pass_cb_model: Any | None = None
+    pass_cb_logit_scale: float = 1.0
+    pass_cb_logit_bias: float = 0.0
+    pass_cb_weight: float = 0.0
 
     @classmethod
     def fit(
@@ -512,6 +517,7 @@ class OvertakeModelBundle:
         circuit_pass_rates: dict[str, float] | None = None,
         global_pass_rate: float | None = None,
         label_weights: dict[str, float] | None = None,
+        pass_cb_weight: float = 0.0,
     ) -> OvertakeModelBundle:
         """Fit baseline and GBDT overtake and blocked-lap delay models on training observations."""
         if not train_observations:
@@ -605,6 +611,51 @@ class OvertakeModelBundle:
             DELAY_TRAIN_CLIP_HI,
         )
         emp_pass_rate = float(np.mean(y_pass))
+        pass_cb: Any | None = None
+        pass_cb_sc, pass_cb_bs, eff_cb_w = 1.0, 0.0, 0.0
+        if pass_cb_weight > 0.0 and len(train_observations) >= 30:
+            try:
+                cb_mod = __import__("catboost")
+                groups = np.array([obs.race_label for obs in train_observations])
+                gkf = GroupKFold(n_splits=min(5, max(2, len(np.unique(groups)))))
+                oof_cb = np.full(len(y_pass), emp_pass_rate, dtype=float)
+                for tr_i, va_i in gkf.split(x_full, y_pass, groups):
+                    if np.unique(y_pass[tr_i]).size < 2:
+                        continue
+                    mc = cb_mod.CatBoostClassifier(
+                        depth=4,
+                        l2_leaf_reg=6.0,
+                        learning_rate=0.05,
+                        iterations=180,
+                        random_seed=42,
+                        thread_count=4,
+                        verbose=0,
+                    )
+                    mc.fit(
+                        x_full[tr_i],
+                        y_pass[tr_i],
+                        sample_weight=w_pass[tr_i] if w_pass is not None else None,
+                    )
+                    oof_cb[va_i] = mc.predict_proba(x_full[va_i])[:, 1]
+                p_c = np.clip(oof_cb, 1e-6, 1.0 - 1e-6)
+                lr = LogisticRegression(C=10.0, max_iter=300)
+                lr.fit(np.log(p_c / (1.0 - p_c)).reshape(-1, 1), y_pass)
+                pass_cb_sc = float(np.clip(lr.coef_[0, 0], 0.3, 3.0))
+                pass_cb_bs = float(np.clip(lr.intercept_[0], -3.0, 3.0))
+                pass_cb = cb_mod.CatBoostClassifier(
+                    depth=4,
+                    l2_leaf_reg=6.0,
+                    learning_rate=0.05,
+                    iterations=180,
+                    random_seed=42,
+                    thread_count=4,
+                    verbose=0,
+                )
+                pass_cb.fit(x_full, y_pass, sample_weight=w_pass)
+                eff_cb_w = float(np.clip(pass_cb_weight, 0.0, 1.0))
+            except ImportError:
+                pass
+
         return cls(
             pass_baseline=pass_baseline,
             pass_model=pass_model,
@@ -618,6 +669,10 @@ class OvertakeModelBundle:
             pass_logit_bias=pass_bias,
             base_logit_scale=base_scale,
             base_logit_bias=base_bias,
+            pass_cb_model=pass_cb,
+            pass_cb_logit_scale=pass_cb_sc,
+            pass_cb_logit_bias=pass_cb_bs,
+            pass_cb_weight=eff_cb_w,
         )
 
     @classmethod
@@ -628,6 +683,7 @@ class OvertakeModelBundle:
         max_gap_s: float = 2.0,
         shrink_k: float = 25.0,
         race_weights: dict[int, float] | None = None,
+        pass_cb_weight: float = 0.0,
     ) -> OvertakeModelBundle:
         """Fit circuit pass rates (LORO on train) and both ML/baseline model pairs."""
         race_rates, circ_rates, global_rate = fit_loro_circuit_overtake_rates(
@@ -654,6 +710,7 @@ class OvertakeModelBundle:
             circuit_pass_rates=circ_rates,
             global_pass_rate=global_rate,
             label_weights=label_weights,
+            pass_cb_weight=pass_cb_weight,
         )
 
     def predict(self, features: BattleFeatures) -> OvertakePrediction:
@@ -680,6 +737,11 @@ class OvertakeModelBundle:
         with threadpool_limits(limits=1, user_api="openmp"):
             raw_probs = np.asarray(self.pass_model.predict_proba(x_full)[:, 1], dtype=float)
         cal = _apply_platt(raw_probs, self.pass_logit_scale, self.pass_logit_bias)
+        if self.pass_cb_model is not None and self.pass_cb_weight > 0.0:
+            raw_cb = np.asarray(self.pass_cb_model.predict_proba(x_full)[:, 1], dtype=float)
+            cal_cb = _apply_platt(raw_cb, self.pass_cb_logit_scale, self.pass_cb_logit_bias)
+            w = float(np.clip(self.pass_cb_weight, 0.0, 1.0))
+            cal = w * cal_cb + (1.0 - w) * cal
         return np.asarray(np.clip(cal, 0.0, 1.0), dtype=float)
 
     def predict_delay_baseline(self, x_full: np.ndarray) -> np.ndarray:

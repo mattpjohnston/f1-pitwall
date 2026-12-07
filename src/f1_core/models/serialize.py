@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -48,6 +49,36 @@ def _export_hgbdt_classifier(model: HistGradientBoostingClassifier) -> dict[str,
     }
 
 
+def export_catboost_forest(model: Any) -> dict[str, Any]:  # noqa: ANN401
+    """Serialize a CatBoostClassifier into compact oblivious-tree JSON for Rust/WASM."""
+    with tempfile.NamedTemporaryFile(suffix=".json") as tmp:
+        model.save_model(tmp.name, format="json")
+        raw = json.loads(Path(tmp.name).read_text(encoding="utf-8"))
+    sb = raw.get("scale_and_bias") or [1.0, [0.0]]
+    sb0 = sb[0]
+    scale = float(sb0[0] if isinstance(sb0, list) else sb0)
+    bias_raw = sb[1]
+    bias = [float(v) for v in bias_raw] if isinstance(bias_raw, list) else [float(bias_raw)]
+    classes = [int(c) for c in getattr(model, "classes_", [0, 1])]
+    trees: list[dict[str, Any]] = []
+    for tr in raw.get("oblivious_trees") or []:
+        splits = [
+            {
+                "feature_idx": int(sp["float_feature_index"]),
+                "threshold": float(sp["border"]),
+            }
+            for sp in (tr.get("splits") or [])
+        ]
+        leaves = [float(v) for v in (tr.get("leaf_values") or [])]
+        trees.append({"splits": splits, "leaves": leaves})
+    return {
+        "scale": scale,
+        "bias": bias,
+        "classes": classes,
+        "trees": trees,
+    }
+
+
 def _export_scaler_linear(pipeline: Pipeline, model_step_name: str) -> dict[str, Any]:
     scaler = pipeline.named_steps["scale"]
     reg = pipeline.named_steps[model_step_name]
@@ -62,7 +93,7 @@ def _export_scaler_linear(pipeline: Pipeline, model_step_name: str) -> dict[str,
 
 
 def serialize_sim_models(models: SimModelBundle) -> dict[str, Any]:
-    """Serialize calibrated PM2, CM1, OM1, DB0, and SCB1 parameters into plain JSON."""
+    """Serialize calibrated PM2, CM1, OM1, DB0, SCB1, and optional CatBoost forests into JSON."""
     payload: dict[str, Any] = {"schema_version": "1.0.0"}
     if models.pit_policy is not None:
         pp = models.pit_policy
@@ -75,6 +106,19 @@ def serialize_sim_models(models: SimModelBundle) -> dict[str, Any]:
             "gbdt": _export_hgbdt_classifier(pp.compound_model),
             "temperature": float(pp.compound_temperature),
         }
+        if pp.pit_cb_model is not None and pp.pit_cb_weight > 0.0:
+            payload["pm2_cb"] = {
+                "forest": export_catboost_forest(pp.pit_cb_model),
+                "logit_scale": float(pp.pit_cb_logit_scale),
+                "logit_bias": float(pp.pit_cb_logit_bias),
+            }
+            payload["pm2_cb_weight"] = float(pp.pit_cb_weight)
+        if pp.compound_cb_model is not None and pp.compound_cb_weight > 0.0:
+            payload["cm1_cb"] = {
+                "forest": export_catboost_forest(pp.compound_cb_model),
+                "temperature": float(pp.compound_cb_temperature),
+            }
+            payload["cm1_cb_weight"] = float(pp.compound_cb_weight)
     if models.overtake is not None:
         ov = models.overtake
         payload["om1"] = {
@@ -82,6 +126,13 @@ def serialize_sim_models(models: SimModelBundle) -> dict[str, Any]:
             "logit_scale": float(ov.pass_logit_scale),
             "logit_bias": float(ov.pass_logit_bias),
         }
+        if ov.pass_cb_model is not None and ov.pass_cb_weight > 0.0:
+            payload["om1_cb"] = {
+                "forest": export_catboost_forest(ov.pass_cb_model),
+                "logit_scale": float(ov.pass_cb_logit_scale),
+                "logit_bias": float(ov.pass_cb_logit_bias),
+            }
+            payload["om1_cb_weight"] = float(ov.pass_cb_weight)
         payload["db0"] = _export_scaler_linear(ov.delay_baseline, "reg")
     if models.sc_hazard is not None:
         sc = models.sc_hazard

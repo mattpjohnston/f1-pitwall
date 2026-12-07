@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from f1_core.core.types import DRY_COMPOUNDS, RaceSpec
+from f1_core.ingest.manifest import resolve_race_dir
 from f1_core.ingest.schemas import (
     RawStintPayload,
     load_laps_json,
@@ -33,7 +34,7 @@ class PracticePriors:
 
 
 def _race_dir(spec: RaceSpec, data_dir: Path) -> Path:
-    return data_dir / f"{spec.year}_{spec.session_key}_{spec.circuit.replace(' ', '_')}"
+    return resolve_race_dir(spec, data_dir)
 
 
 def load_practice_priors(

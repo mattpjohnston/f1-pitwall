@@ -31,10 +31,26 @@ class DNFHazardModelBundle(BaseModel):
     p_sc_given_dnf: float = Field(ge=0.15, le=0.65)
     weather_dry_to_rain_rate: float = Field(ge=0.0, le=0.1)
     weather_rain_to_dry_rate: float = Field(ge=0.0, le=0.2)
+    wet_trans_matrix: list[list[float]] = Field(
+        default_factory=lambda: [
+            [0.996, 0.003, 0.001],
+            [0.140, 0.780, 0.080],
+            [0.015, 0.095, 0.890],
+        ]
+    )
+    circuit_viable_laps: dict[str, list[float]] = Field(default_factory=dict)
+    global_viable_laps: list[float] = Field(default_factory=lambda: [22.0, 32.0, 42.0])
     rain_multiplier: float = Field(default=1.35, ge=1.0, le=3.0)
     lap1_multiplier: float = Field(default=2.2, ge=1.0, le=5.0)
     train_years: tuple[int, int] = (2022, 2024)
     n_train_car_starts: int = 0
+
+    def viable_laps_for_circuit(self, circuit: str) -> list[float]:
+        """Return circuit-specific Empirical-Bayes [SOFT, MEDIUM, HARD] durable stint lengths."""
+        vals = self.circuit_viable_laps.get(circuit)
+        if vals is not None and len(vals) == 3:
+            return [float(vals[0]), float(vals[1]), float(vals[2])]
+        return list(self.global_viable_laps)
 
     def predict_car_dnf_per_lap(
         self,
@@ -119,19 +135,55 @@ def _estimate_sc_given_dnf(train_races: list[RaceData]) -> float:
     return float(np.clip(emp, 0.15, 0.65))
 
 
-def _estimate_weather_markov(train_races: list[RaceData]) -> tuple[float, float]:
+def _estimate_weather_markov(train_races: list[RaceData]) -> tuple[float, float, list[list[float]]]:
     d2r_num, d2r_den = 0, 0
     r2d_num, r2d_den = 0, 0
+    # 3-state transitions: 0=DRY, 1=DAMP_CROSSOVER, 2=WET
+    trans_counts = np.zeros((3, 3), dtype=float)
+    prior_matrix = np.array(
+        [
+            [0.996, 0.003, 0.001],
+            [0.140, 0.780, 0.080],
+            [0.015, 0.095, 0.890],
+        ],
+        dtype=float,
+    )
+    prior_strength = np.array([250.0, 25.0, 40.0], dtype=float)
+
     for race in train_races:
         if race.spec.year > 2024 or not race.laps:
             continue
         rain_by_lap: dict[int, int] = {}
+        wet_car_cnt: dict[int, list[int]] = {}
         for lp in race.laps:
             if lp.rainfall > 0:
                 rain_by_lap[lp.lap_number] = 1
             else:
                 rain_by_lap.setdefault(lp.lap_number, 0)
+            pair = wet_car_cnt.setdefault(lp.lap_number, [0, 0])
+            pair[1] += 1
+            if lp.compound.upper() in ("INTERMEDIATE", "WET"):
+                pair[0] += 1
+
         laps_sorted = sorted(rain_by_lap)
+        state_by_lap: list[int] = []
+        since_rain = 99
+        for ln in laps_sorted:
+            r = rain_by_lap[ln]
+            w_n, tot_n = wet_car_cnt.get(ln, (0, 1))
+            w_frac = w_n / max(tot_n, 1)
+            if r > 0:
+                since_rain = 0
+            else:
+                since_rain += 1
+            if r > 0 or w_frac >= 0.70:
+                st = 2
+            elif w_frac >= 0.08 or since_rain <= 4:
+                st = 1
+            else:
+                st = 0
+            state_by_lap.append(st)
+
         for idx in range(len(laps_sorted) - 1):
             cur_r = rain_by_lap[laps_sorted[idx]]
             nxt_r = rain_by_lap[laps_sorted[idx + 1]]
@@ -143,10 +195,78 @@ def _estimate_weather_markov(train_races: list[RaceData]) -> tuple[float, float]
                 r2d_den += 1
                 if nxt_r == 0:
                     r2d_num += 1
+            trans_counts[state_by_lap[idx], state_by_lap[idx + 1]] += 1.0
+
     # Shrink conservatively toward low prior dry->rain and moderate rain->dry clearing rates.
     d2r = (d2r_num + 0.5) / max(d2r_den + 250.0, 1.0)
     r2d = (r2d_num + 1.0) / max(r2d_den + 35.0, 1.0)
-    return float(np.clip(d2r, 0.0005, 0.04)), float(np.clip(r2d, 0.01, 0.12))
+    mat_out: list[list[float]] = []
+    for i in range(3):
+        row = trans_counts[i] + prior_strength[i] * prior_matrix[i]
+        row = row / max(float(np.sum(row)), 1e-12)
+        mat_out.append([round(float(v), 5) for v in row])
+    return float(np.clip(d2r, 0.0005, 0.04)), float(np.clip(r2d, 0.01, 0.12)), mat_out
+
+
+def _estimate_circuit_viable_laps(
+    train_races: list[RaceData],
+) -> tuple[dict[str, list[float]], list[float]]:
+    """Empirical-Bayes durable dry stint lengths (p85) per circuit & compound."""
+    base_defaults = [22.0, 32.0, 42.0]
+    comp_idx = {"SOFT": 0, "MEDIUM": 1, "HARD": 2}
+    glob_stints: list[list[float]] = [[], [], []]
+    circ_stints: dict[str, list[list[float]]] = {}
+
+    for race in train_races:
+        if race.spec.year > 2024 or not race.laps:
+            continue
+        by_stint: dict[tuple[int, int], tuple[str, int, int]] = {}
+        for lp in race.laps:
+            cu = lp.compound.upper()
+            if cu not in comp_idx or lp.is_neutralized:
+                continue
+            key = (lp.driver_number, lp.stint_number)
+            prev = by_stint.get(key)
+            age = max(int(lp.tyre_age), 0)
+            if prev is None:
+                by_stint[key] = (cu, age, age)
+            else:
+                by_stint[key] = (prev[0], min(prev[1], age), max(prev[2], age))
+        cs_lists = circ_stints.setdefault(race.circuit, [[], [], []])
+        for cu, a_lo, a_hi in by_stint.values():
+            stint_end_age = float(a_hi)
+            if (a_hi - a_lo) >= 6 and 6.0 <= stint_end_age <= 58.0:
+                ci = comp_idx[cu]
+                glob_stints[ci].append(stint_end_age)
+                cs_lists[ci].append(stint_end_age)
+
+    glob_out = [
+        round(
+            float(np.clip(np.percentile(glob_stints[i], 85), 14.0, 50.0))
+            if len(glob_stints[i]) >= 10
+            else base_defaults[i],
+            2,
+        )
+        for i in range(3)
+    ]
+    circ_out: dict[str, list[float]] = {}
+    shrink_n = 8.0
+    for circ, lists in sorted(circ_stints.items()):
+        vals: list[float] = []
+        for i in range(3):
+            g_val = glob_out[i]
+            arr = lists[i]
+            if len(arr) >= 3:
+                emp = float(np.percentile(arr, 88))
+                blended = (len(arr) * emp + shrink_n * g_val) / (len(arr) + shrink_n)
+            else:
+                blended = g_val
+            vals.append(round(float(np.clip(blended, 14.0, 52.0)), 2))
+        # Enforce monotone ordering SOFT <= MEDIUM <= HARD
+        vals[1] = max(vals[1], vals[0] + 2.0)
+        vals[2] = max(vals[2], vals[1] + 2.0)
+        circ_out[circ] = [round(v, 2) for v in vals]
+    return circ_out, glob_out
 
 
 def fit_dnf_hazard_bundle(
@@ -229,7 +349,8 @@ def fit_dnf_hazard_bundle(
                 team_rates[lp.team_name] = team_rates[canon]
 
     p_sc_dnf = _estimate_sc_given_dnf(train_races)
-    d2r, r2d = _estimate_weather_markov(train_races)
+    d2r, r2d, wet_mat = _estimate_weather_markov(train_races)
+    circ_viable, glob_viable = _estimate_circuit_viable_laps(train_races)
     return DNFHazardModelBundle(
         global_dnf_per_lap=round(global_rate, 6),
         circuit_dnf_rates={k: round(v, 6) for k, v in sorted(circuit_rates.items())},
@@ -237,6 +358,9 @@ def fit_dnf_hazard_bundle(
         p_sc_given_dnf=round(p_sc_dnf, 4),
         weather_dry_to_rain_rate=round(d2r, 5),
         weather_rain_to_dry_rate=round(r2d, 5),
+        wet_trans_matrix=wet_mat,
+        circuit_viable_laps=circ_viable,
+        global_viable_laps=glob_viable,
         train_years=(min_hist_year, max_hist_year),
         n_train_car_starts=n_starts,
     )

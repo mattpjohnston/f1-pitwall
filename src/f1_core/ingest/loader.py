@@ -28,6 +28,7 @@ from f1_core.core.types import (
     RaceData,
     RaceSpec,
 )
+from f1_core.ingest.manifest import resolve_race_dir
 from f1_core.ingest.schemas import (
     RawLapPayload,
     RawPitPayload,
@@ -59,7 +60,7 @@ class _PrelimLap:
 
 
 def _race_dir(spec: RaceSpec, data_dir: Path) -> Path:
-    return data_dir / f"{spec.year}_{spec.session_key}_{spec.circuit.replace(' ', '_')}"
+    return resolve_race_dir(spec, data_dir)
 
 
 def _extract_neutralized_intervals(
@@ -553,10 +554,7 @@ def build_event_stream(race: RaceData, data_dir: Path | None = None) -> list[Rac
     events.extend(PitEvent(event_ts=p.pit_ts, pit=p) for p in race.pits)
 
     if data_dir is not None:
-        rdir = (
-            data_dir
-            / f"{race.spec.year}_{race.spec.session_key}_{race.spec.circuit.replace(' ', '_')}"
-        )
+        rdir = resolve_race_dir(race.spec, data_dir)
         rc_path = rdir / "race_control.json"
         if rc_path.exists():
             for row in load_race_control_json(rc_path):

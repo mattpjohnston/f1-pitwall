@@ -7,21 +7,31 @@ to `outputs/live_ml_models.pkl` so server startup is sub-50ms once built.
 
 from __future__ import annotations
 
+import math
 import pickle
 from dataclasses import dataclass
 from pathlib import Path
 
+from f1_core.core.types import RaceData
+from f1_core.ingest.fastf1_backfill import DEFAULT_HIST_DIR
 from f1_core.ingest.loader import load_race
-from f1_core.ingest.manifest import discover_cached_races
+from f1_core.ingest.manifest import discover_cached_races, discover_expanded_train_specs
+from f1_core.models.dnf_hazard import fit_dnf_hazard_bundle
+from f1_core.models.ml7_pace import DEFAULT_WEIGHTS_PATH, ML7PaceBundle
+from f1_core.models.neural_research_v2 import DEFAULT_SET_WEIGHTS, SetTransformerV2Bundle
+from f1_core.models.overtake import OvertakeModelBundle
 from f1_core.models.pace_bayes import PriorParams, fit_priors
 from f1_core.models.pace_hybrid import HybridPaceBundle, fit_hybrid_residual_models
 from f1_core.models.pit_policy import ALL_FEATURES, PitPolicyBundle
+from f1_core.models.prerace_priors import fit_circuit_prerace_priors
+from f1_core.models.sc_hazard import SCHazardModelBundle
 from f1_core.models.sc_timing import (
     SCTimingModelBundle,
-    fit_and_benchmark_sc_timing,
+    fit_sc_timing_bundle,
     load_sc_timing_bundle,
     save_sc_timing_bundle,
 )
+from f1_core.sim.grid import SimCalibrationParams, SimModelBundle
 
 DEFAULT_MODEL_CACHE_PATH = Path(__file__).resolve().parents[3] / "outputs" / "live_ml_models.pkl"
 
@@ -32,6 +42,49 @@ class LiveMLModels:
     hybrid_bundle: HybridPaceBundle | None
     pit_policy: PitPolicyBundle | None
     sc_timing: SCTimingModelBundle | None
+    ml7_bundle: ML7PaceBundle | None = None
+    set_transformer: SetTransformerV2Bundle | None = None
+
+
+def recency_weights(races: list[RaceData], lam: float) -> dict[int, float]:
+    """Exponential season recency weights relative to 2024."""
+    return {r.spec.session_key: float(math.exp(-lam * max(0, 2024 - r.spec.year))) for r in races}
+
+
+def fit_expanded_v3_bundles(
+    train_races: list[RaceData],
+    data_dir: Path,
+    *,
+    pass_cb_weight: float = 0.5,
+    sim_cal: SimCalibrationParams | None = None,
+) -> tuple[PriorParams, SimModelBundle]:
+    """Fit CV-winning expanded v3 models strictly on supplied <=2024 training races."""
+    priors = fit_priors(train_races)
+    w_pit = recency_weights(train_races, 0.55)
+    pit_b = PitPolicyBundle.fit_from_races(
+        train_races, priors, race_weights=w_pit, data_dir=data_dir
+    )
+    ge_races = [r for r in train_races if r.spec.year >= 2022]
+    ov_b = OvertakeModelBundle.fit_from_races(
+        ge_races if len(ge_races) >= 8 else train_races,
+        priors,
+        pass_cb_weight=pass_cb_weight,
+    )
+    sc_b = SCHazardModelBundle.fit_from_races(train_races, data_dir=data_dir, horizon=5)
+    sc_t = fit_sc_timing_bundle(train_races)
+    dnf_b = fit_dnf_hazard_bundle(train_races)
+    ml7_b = ML7PaceBundle.load(DEFAULT_WEIGHTS_PATH) if DEFAULT_WEIGHTS_PATH.exists() else None
+    pre_priors = fit_circuit_prerace_priors(DEFAULT_HIST_DIR, max_year=2024)
+    return priors, SimModelBundle(
+        pit_policy=pit_b,
+        overtake=ov_b,
+        sc_hazard=sc_b,
+        sc_timing=sc_t,
+        dnf_hazard=dnf_b,
+        sim_cal=sim_cal,
+        ml7_pace=ml7_b,
+        prerace_priors=pre_priors,
+    )
 
 
 def build_and_save_live_models(
@@ -40,17 +93,23 @@ def build_and_save_live_models(
     bundles_dir: Path,
     cache_path: Path = DEFAULT_MODEL_CACHE_PATH,
 ) -> LiveMLModels:
-    """Train all promoted real-time models on 2023-2024 races and persist to disk."""
-    specs = discover_cached_races(data_dir, require_pits=False)
-    all_races = [load_race(sp, data_dir) for sp in specs]
-    train_races = [r for r in all_races if r.spec.split == "train_2024"]
+    """Train all promoted real-time models on expanded <=2024 races and persist to disk."""
+    exp_specs = discover_expanded_train_specs(data_dir, min_year=2018, max_year=2024)
+    if exp_specs:
+        train_races = [load_race(sp, data_dir) for sp in exp_specs]
+    else:
+        specs = discover_cached_races(data_dir, require_pits=False)
+        train_races = [load_race(sp, data_dir) for sp in specs if sp.split == "train_2024"]
     if not train_races:
-        raise RuntimeError(f"No train_2024 races found in {data_dir}")
+        raise RuntimeError(f"No <=2024 training races found in {data_dir}")
 
     priors = fit_priors(train_races)
     hybrid = fit_hybrid_residual_models(train_races, priors)
-    pit_policy = PitPolicyBundle.fit_from_races(train_races, priors, data_dir=data_dir)
-    sc_timing, _report = fit_and_benchmark_sc_timing(all_races)
+    w_pit = recency_weights(train_races, 0.55)
+    pit_policy = PitPolicyBundle.fit_from_races(
+        train_races, priors, race_weights=w_pit, data_dir=data_dir
+    )
+    sc_timing = fit_sc_timing_bundle(train_races)
 
     save_sc_timing_bundle(sc_timing, bundles_dir / "sc_timing_model.json")
     cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -91,16 +150,24 @@ def load_live_models(
             ALL_FEATURES
         ):
             pit_policy = None
+        ml7_bundle = ML7PaceBundle.load(DEFAULT_WEIGHTS_PATH)
+        set_bundle = SetTransformerV2Bundle.load(DEFAULT_SET_WEIGHTS)
         return LiveMLModels(
             priors=payload["priors"],
             hybrid_bundle=payload["hybrid"],
             pit_policy=pit_policy,
             sc_timing=sc_timing,
+            ml7_bundle=ml7_bundle,
+            set_transformer=set_bundle,
         )
 
+    ml7_bundle = ML7PaceBundle.load(DEFAULT_WEIGHTS_PATH)
+    set_bundle = SetTransformerV2Bundle.load(DEFAULT_SET_WEIGHTS)
     return LiveMLModels(
         priors=fallback_priors,
         hybrid_bundle=None,
         pit_policy=None,
         sc_timing=sc_timing,
+        ml7_bundle=ml7_bundle,
+        set_transformer=set_bundle,
     )

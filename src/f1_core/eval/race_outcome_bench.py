@@ -29,7 +29,11 @@ from sklearn.preprocessing import StandardScaler
 from f1_core.core.penalties import CausalPenaltyTracker
 from f1_core.core.types import RaceData, RaceSpec
 from f1_core.ingest.loader import build_event_stream, load_race
-from f1_core.ingest.manifest import discover_cached_races
+from f1_core.ingest.manifest import (
+    discover_cached_races,
+    discover_expanded_train_specs,
+    resolve_race_dir,
+)
 from f1_core.ingest.practice import load_practice_priors
 from f1_core.ingest.qualifying import (
     DEFAULT_QUALI_DIR,
@@ -46,14 +50,15 @@ from f1_core.ingest.schemas import (
     load_weather_json,
 )
 from f1_core.metrics import brier_score, ece_score
-from f1_core.models.dnf_hazard import DNFHazardModelBundle, fit_dnf_hazard_bundle
+from f1_core.models.live_registry import fit_expanded_v3_bundles
+from f1_core.models.neural_research_v2 import DEFAULT_SET_WEIGHTS, SetTransformerV2Bundle
 from f1_core.models.overtake import OvertakeModelBundle
-from f1_core.models.pace_bayes import PriorParams, fit_priors
-from f1_core.models.pit_policy import PitPolicyBundle
+from f1_core.models.pace_bayes import PriorParams
 from f1_core.models.practice import (
     PracticeIntelligenceBundle,
     build_practice_bundle_from_dir,
 )
+from f1_core.models.prerace_priors import build_all_causal_form_snapshots
 from f1_core.models.qualifying import (
     CutoffForecastReport,
     GpsTrackPoint,
@@ -63,17 +68,15 @@ from f1_core.models.qualifying import (
     fit_track_evolution,
     forecast_quali_cutoffs,
 )
-from f1_core.models.sc_hazard import SCHazardModelBundle
 from f1_core.models.sc_timing import (
     SCTimingModelBundle,
-    fit_sc_timing_bundle,
 )
 from f1_core.models.serialize import serialize_sim_models_json
 from f1_core.sim.grid import (
     SimCalibrationParams,
     SimCarInitialState,
     SimInitialGrid,
-    SimModelBundle,
+    _load_causal_quali_gaps,
     apply_binary_temp,
     apply_win_calibration,
     build_sim_grid_at_lap,
@@ -92,7 +95,7 @@ SplitFilter = Literal["holdout_2025", "reg_shift_2026"]
 
 
 def _race_dir(spec: RaceSpec, data_dir: Path) -> Path:
-    return data_dir / f"{spec.year}_{spec.session_key}_{spec.circuit.replace(' ', '_')}"
+    return resolve_race_dir(spec, data_dir)
 
 
 def extract_actual_finish_order(
@@ -980,6 +983,8 @@ def run_race_outcome_benchmark(
     n_rollouts: int = 400,
     checkpoints: Sequence[float] = DEFAULT_CHECKPOINTS,
     include_prerace: bool = True,
+    use_causal_form: bool = True,
+    use_set_transformer: bool = True,
     splits: Sequence[SplitFilter] = ("holdout_2025", "reg_shift_2026"),
     require_pits: bool = True,
     sim_cal: SimCalibrationParams | None = None,
@@ -988,25 +993,27 @@ def run_race_outcome_benchmark(
     specs = discover_cached_races(data_dir, require_pits=require_pits)
     all_races = [load_race(sp, data_dir) for sp in specs]
     train_races = [r for r in all_races if r.spec.split == "train_2024"]
-    if not train_races:
+    exp_specs = discover_expanded_train_specs(data_dir, min_year=2018, max_year=2024)
+    exp_races = [load_race(sp, data_dir) for sp in exp_specs] if exp_specs else train_races
+    if not exp_races:
         raise RuntimeError(f"No <=2024 training races found in {data_dir}")
 
     # Strictly fit ALL parameters, ML models, and naive baseline calibrators ONLY on <=2024!
-    priors = fit_priors(train_races)
-    pit_b = PitPolicyBundle.fit_from_races(train_races, priors, data_dir=data_dir)
-    ov_b = OvertakeModelBundle.fit_from_races(train_races, priors)
-    sc_b = SCHazardModelBundle.fit_from_races(train_races, data_dir=data_dir, horizon=5)
-    sc_timing = fit_sc_timing_bundle(train_races)
-    dnf_b: DNFHazardModelBundle = fit_dnf_hazard_bundle(train_races)
-    sim_models = SimModelBundle(
-        pit_policy=pit_b,
-        overtake=ov_b,
-        sc_hazard=sc_b,
-        sc_timing=sc_timing,
-        dnf_hazard=dnf_b,
+    priors, sim_models = fit_expanded_v3_bundles(
+        exp_races,
+        data_dir,
+        pass_cb_weight=0.5,
         sim_cal=sim_cal,
     )
+    ov_b = sim_models.overtake
+    sc_b = sim_models.sc_hazard
+    sc_timing = sim_models.sc_timing
+    dnf_b = sim_models.dnf_hazard
+    if ov_b is None or sc_b is None or sc_timing is None:
+        raise RuntimeError("Expanded v3 bundle missing overtake/sc components")
     models_json = serialize_sim_models_json(sim_models)
+    form_snapshots = build_all_causal_form_snapshots(all_races) if use_causal_form else {}
+    set_bundle = SetTransformerV2Bundle.load(DEFAULT_SET_WEIGHTS) if use_set_transformer else None
 
     mid_cal = _fit_midrace_naive_calibrators(
         train_races=train_races,
@@ -1069,6 +1076,13 @@ def run_race_outcome_benchmark(
                         seed=42,
                         dnf_hazard=dnf_b,
                         sim_cal=sim_cal,
+                        circuit_prerace_priors=sim_models.prerace_priors,
+                        form_snapshot=(
+                            form_snapshots.get((race.spec.date[:10], race.spec.session_key))
+                            if use_causal_form
+                            else None
+                        ),
+                        models_json_override=models_json,
                     )
                     rem_stops_0 = extract_actual_remaining_stops(race, 0)
                     raw_pw0 = np.array(
@@ -1198,6 +1212,10 @@ def run_race_outcome_benchmark(
             # --- Mid-Race Live Checkpoints ---
             ov_rate = ov_b.circuit_pass_rates.get(race.circuit, ov_b.global_pass_rate)
             sc_rate = sc_b.circuit_sc_rates.get(race.circuit, sc_b.global_sc_rate)
+            lap1_pos = {
+                lp.driver_number: lp.race_position_finish for lp in race.laps if lp.lap_number == 1
+            }
+            q_gaps = _load_causal_quali_gaps(resolve_race_dir(race.spec, data_dir))
             for frac, cp_lbl in zip(checkpoints, cp_labels, strict=True):
                 dec_lap = max(2, round(race.total_laps * frac))
                 if dec_lap >= race.total_laps - 1:
@@ -1211,6 +1229,8 @@ def run_race_outcome_benchmark(
                         circuit_overtake_rate=ov_rate,
                         circuit_sc_rate=sc_rate,
                         dnf_hazard=dnf_b,
+                        ml7_pace=sim_models.ml7_pace,
+                        ml7_pace_blend=sim_cal.ml7_pace_blend if sim_cal is not None else 0.35,
                     )
                 except ValueError:
                     continue
@@ -1247,6 +1267,17 @@ def run_race_outcome_benchmark(
                 sim_raw_pk = np.array(
                     [fc_by_dn[c.driver_number].prob_points for c in grid.cars], dtype=float
                 )
+                sim_raw_ep = np.array(
+                    [fc_by_dn[c.driver_number].expected_finish_pos for c in grid.cars],
+                    dtype=float,
+                )
+                set_preds = (
+                    set_bundle.predict_from_live(
+                        grid, fc, grid_pos_by_drv=lap1_pos, quali_gaps=q_gaps
+                    )
+                    if set_bundle is not None
+                    else None
+                )
                 if sim_cal is not None:
                     sim_raw_pw = apply_win_calibration(
                         sim_raw_pw, temp=sim_cal.win_prob_temp, smooth_eps=sim_cal.win_smooth_eps
@@ -1262,6 +1293,29 @@ def run_race_outcome_benchmark(
                         sim_raw_pw = sim_raw_pw / max(float(np.sum(sim_raw_pw)), 1e-12)
                     sim_raw_pp = apply_binary_temp(sim_raw_pp, temp=sim_cal.pod_prob_temp)
                     sim_raw_pk = apply_binary_temp(sim_raw_pk, temp=sim_cal.pts_prob_temp)
+                if set_preds is not None and use_set_transformer:
+                    w_set = (
+                        float(sim_cal.set_transformer_blend)
+                        if (sim_cal is not None and sim_cal.set_transformer_blend > 0.0)
+                        else 0.50
+                    )
+                    sp_pw = np.array(
+                        [set_preds[c.driver_number][0] for c in grid.cars], dtype=float
+                    )
+                    sp_pp = np.array(
+                        [set_preds[c.driver_number][1] for c in grid.cars], dtype=float
+                    )
+                    sp_pk = np.array(
+                        [set_preds[c.driver_number][2] for c in grid.cars], dtype=float
+                    )
+                    sp_ep = np.array(
+                        [set_preds[c.driver_number][3] for c in grid.cars], dtype=float
+                    )
+                    sim_raw_pw = (1.0 - w_set) * sim_raw_pw + w_set * sp_pw
+                    sim_raw_pw = sim_raw_pw / max(float(np.sum(sim_raw_pw)), 1e-12)
+                    sim_raw_pp = (1.0 - w_set) * sim_raw_pp + w_set * sp_pp
+                    sim_raw_pk = (1.0 - w_set) * sim_raw_pk + w_set * sp_pk
+                    sim_raw_ep = (1.0 - w_set) * sim_raw_ep + w_set * sp_ep
 
                 sim_cars: list[_CarPrediction] = []
                 lead_cars: list[_CarPrediction] = []
@@ -1277,7 +1331,7 @@ def run_race_outcome_benchmark(
                             prob_win=float(sim_raw_pw[idx]),
                             prob_podium=float(sim_raw_pp[idx]),
                             prob_points=float(sim_raw_pk[idx]),
-                            expected_finish_pos=df_live.expected_finish_pos,
+                            expected_finish_pos=float(sim_raw_ep[idx]),
                             expected_stops_remaining=df_live.expected_stops_remaining,
                             actual_finish_pos=fin,
                             actual_stops_remaining=true_st,
@@ -1425,7 +1479,7 @@ def run_race_outcome_benchmark(
     diagnostics.sort(key=lambda d: d.logloss_excess_vs_pit_corr, reverse=True)
     return {
         "schema_version": "1.0.0",
-        "n_train_races": len(train_races),
+        "n_train_races": len(exp_races),
         "n_rollouts": n_rollouts,
         "checkpoints": ["lap0", *cp_labels] if include_prerace else cp_labels,
         "prerace_sources": prerace_sources,
@@ -1465,6 +1519,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-rollouts", type=int, default=400)
     parser.add_argument("--checkpoints", type=float, nargs="+", default=list(DEFAULT_CHECKPOINTS))
     parser.add_argument("--no-prerace", action="store_true")
+    parser.add_argument("--no-causal-form", action="store_true")
+    parser.add_argument("--no-set-transformer", action="store_true")
     parser.add_argument(
         "--all-cached",
         action="store_true",
@@ -1490,6 +1546,8 @@ def main(argv: list[str] | None = None) -> int:
         n_rollouts=args.n_rollouts,
         checkpoints=args.checkpoints,
         include_prerace=not args.no_prerace,
+        use_causal_form=not args.no_causal_form,
+        use_set_transformer=not args.no_set_transformer,
         splits=cast(Sequence[SplitFilter], args.splits),
         sim_cal=cal_obj,
     )

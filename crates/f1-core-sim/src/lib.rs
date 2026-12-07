@@ -245,17 +245,28 @@ pub fn eval_models_probe(
     let x_sc: Vec<[f64; 3]> =
         serde_json::from_str(x_sc_json).map_err(|e| format!("Invalid x_sc: {e}"))?;
 
-    let pm2 = match models.pm2.as_ref() {
-        Some(m) => x_pit.iter().map(|r| m.predict_proba(r)).collect(),
-        None => Vec::new(),
+    let pm2 = if models.pm2_cb.is_some() || models.pm2.is_some() {
+        x_pit
+            .iter()
+            .map(|r| models.predict_pit_proba(r).unwrap_or(0.0))
+            .collect()
+    } else {
+        Vec::new()
     };
-    let cm1 = match models.cm1.as_ref() {
-        Some(m) => x_cm.iter().map(|r| m.predict_compound_probs(r)).collect(),
-        None => Vec::new(),
+    let cm1 = if models.cm1_cb.is_some() || models.cm1.is_some() {
+        x_cm.iter()
+            .map(|r| models.predict_compound_probs(r).unwrap_or([0.2, 0.35, 0.45]))
+            .collect()
+    } else {
+        Vec::new()
     };
-    let om1 = match models.om1.as_ref() {
-        Some(m) => x_ov.iter().map(|r| m.predict_proba(r)).collect(),
-        None => Vec::new(),
+    let om1 = if models.om1_cb.is_some() || models.om1.is_some() {
+        x_ov
+            .iter()
+            .map(|r| models.predict_overtake_proba(r).unwrap_or(0.0))
+            .collect()
+    } else {
+        Vec::new()
     };
     let db0 = match models.db0.as_ref() {
         Some(m) => x_ov

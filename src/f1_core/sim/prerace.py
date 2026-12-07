@@ -21,13 +21,14 @@ from pathlib import Path
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
-from f1_core.models.dnf_hazard import DNFHazardModelBundle
+from f1_core.models.dnf_hazard import DNFHazardModelBundle, _canonical_team
 from f1_core.models.pit_policy import DryCompound
 from f1_core.models.practice import (
     FEATURED_PRACTICE_DIRS,
     PracticeIntelligenceBundle,
     build_practice_bundle,
 )
+from f1_core.models.prerace_priors import CausalFormSnapshot, CircuitPreRacePriors
 from f1_core.models.qualifying import QualifyingIntelligenceBundle
 from f1_core.models.sc_timing import (
     SafetyCarForecast,
@@ -41,7 +42,7 @@ from f1_core.sim.grid import (
     SimInitialGrid,
     SimPerturbation,
 )
-from f1_core.sim.rust_accel import is_rust_available, sweep_joint_rust
+from f1_core.sim.rust_accel import forecast_live_field_rust, is_rust_available, sweep_joint_rust
 from f1_core.sim.sim20 import FIA_POINTS_TABLE
 
 
@@ -92,6 +93,10 @@ def build_prerace_grid(
     start_compound: DryCompound = "MEDIUM",
     rainfall: int = 0,
     quali_elasticity: float = 0.68,
+    circuit_prerace_priors: CircuitPreRacePriors | None = None,
+    use_circuit_retention: bool = True,
+    form_snapshot: CausalFormSnapshot | None = None,
+    form_weight: float = 0.0,
 ) -> tuple[SimInitialGrid, str, dict[int, float | None]]:
     """Build a strictly causal Lap-0 starting grid from Practice 2 and Qualifying only."""
     fp2_by_drv = {row.driver_number: row for row in practice.standings}
@@ -149,6 +154,12 @@ def build_prerace_grid(
     med_quali_gap = (
         float(statistics.median([row[4] for row in ordered_grid])) if ordered_grid else 0.9
     )
+    ret_mult = (
+        circuit_prerace_priors.elasticity_multiplier(practice.circuit)
+        if (circuit_prerace_priors is not None and use_circuit_retention)
+        else 1.0
+    )
+    eff_elasticity = quali_elasticity * ret_mult
     base_by_drv = {c.driver_number: c for c in circuit_priors.cars}
     cars: list[SimCarInitialState] = []
     raw_fp2_lr_map: dict[int, float | None] = {}
@@ -162,7 +173,7 @@ def build_prerace_grid(
         raw_fp2_lr_map[dn] = raw_fp2_by_drv.get(dn)
 
         # Qualifying equal-fuel race-pace anchor (calibrated elasticity to qualifying gap)
-        quali_anchor = field_med_lr + quali_elasticity * (quali_gap - med_quali_gap)
+        quali_anchor = field_med_lr + eff_elasticity * (quali_gap - med_quali_gap)
         if lr_tuple is not None:
             own_lr, own_deg = lr_tuple
             team_p = float(statistics.mean(team_paces)) if team_paces else own_lr
@@ -186,6 +197,11 @@ def build_prerace_grid(
         else:
             alpha_mean = quali_anchor
             beta_raw = comp_prior_deg
+
+        if form_snapshot is not None and form_weight > 0.0:
+            d_off = form_snapshot.driver_pace_offset_s.get(code.upper(), 0.0)
+            t_off = form_snapshot.team_pace_offset_s.get(_canonical_team(team), 0.0)
+            alpha_mean += form_weight * (0.5 * d_off + 0.5 * t_off)
 
         alpha_clean = float(np.clip(alpha_mean, 65.0, 125.0))
         beta_clean = float(np.clip(beta_raw, comp_prior_deg * 0.75, comp_prior_deg * 1.30))
@@ -257,6 +273,9 @@ def simulate_prerace_full_gp(
     seed: int = 42,
     dnf_hazard: DNFHazardModelBundle | None = None,
     sim_cal: SimCalibrationParams | None = None,
+    circuit_prerace_priors: CircuitPreRacePriors | None = None,
+    form_snapshot: CausalFormSnapshot | None = None,
+    models_json_override: str | None = None,
 ) -> PreRaceSimulationBundle:
     """Run a coupled 20-car Lap 1..Finish pre-race simulation with conserved finish odds."""
     t0 = time.perf_counter()
@@ -269,6 +288,10 @@ def simulate_prerace_full_gp(
         start_compound=start_compound,
         rainfall=rainfall,
         quali_elasticity=cal.prerace_quali_elasticity,
+        circuit_prerace_priors=circuit_prerace_priors,
+        use_circuit_retention=cal.prerace_use_circuit_ret,
+        form_snapshot=form_snapshot,
+        form_weight=cal.prerace_elo_weight,
     )
     sc_forecast = sc_timing.forecast(
         circuit=grid.circuit,
@@ -278,6 +301,76 @@ def simulate_prerace_full_gp(
         prev_sc_count=0,
         laps_since_last_sc=None,
     )
+    total_laps = grid.total_laps
+    if models_json_override is not None and is_rust_available():
+        live_fc = forecast_live_field_rust(
+            grid,
+            models_json_override=models_json_override,
+            n_rollouts=n_rollouts,
+            seed=seed,
+        )
+        fc_by_dn = {df.driver_number: df for df in live_fc.drivers}
+        forecasts: list[PreRaceDriverForecast] = []
+        for idx, car in enumerate(grid.cars):
+            df = fc_by_dn[car.driver_number]
+            grid_pos = idx + 1
+            forecasts.append(
+                PreRaceDriverForecast(
+                    grid_position=grid_pos,
+                    driver_number=car.driver_number,
+                    driver_code=car.driver_code,
+                    team_name=car.team_name,
+                    start_compound=car.start_compound,
+                    fp2_long_run_pace_s=raw_fp2_lr_map.get(car.driver_number),
+                    fp2_wear_slope_s=round(car.beta_mean, 4),
+                    expected_finish_pos=round(df.expected_finish_pos, 2),
+                    expected_points=round(df.expected_points, 2),
+                    prob_win=round(df.prob_win, 4),
+                    prob_podium=round(df.prob_podium, 4),
+                    prob_points=round(df.prob_points, 4),
+                    p10_finish_pos=round(df.p10_finish_pos),
+                    p50_finish_pos=round(df.p50_finish_pos),
+                    p90_finish_pos=round(df.p90_finish_pos),
+                    grid_delta=round(grid_pos - df.expected_finish_pos, 2),
+                )
+            )
+        forecasts.sort(key=lambda f: f.expected_finish_pos)
+        pole_car = grid.cars[0]
+        pole_strategies: list[JointStrategyOption] = []
+        s1_laps = [
+            max(10, int(total_laps * 0.25)),
+            max(14, int(total_laps * 0.33)),
+            max(18, int(total_laps * 0.42)),
+        ]
+        s2_laps = [max(28, int(total_laps * 0.60)), max(34, int(total_laps * 0.70))]
+        pole_strategies = sweep_joint_rust(
+            grid,
+            pole_car.driver_number,
+            stop1_laps=s1_laps,
+            stop1_compounds=["HARD", "MEDIUM"],
+            stop2_laps=s2_laps,
+            stop2_compounds=["MEDIUM", "HARD"],
+            models_json_override=models_json_override,
+            n_rollouts=180,
+            seed=seed,
+            top_k=6,
+            perturbation=SimPerturbation(),
+        )
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        return PreRaceSimulationBundle(
+            slug=practice.slug,
+            year=practice.year,
+            circuit=practice.circuit,
+            total_laps=total_laps,
+            data_source_label=source_label,
+            n_rollouts=n_rollouts,
+            runtime_ms=round(dt_ms, 1),
+            pole_driver_code=pole_car.driver_code,
+            sc_forecast=sc_forecast,
+            driver_forecasts=forecasts,
+            pole_strategies=pole_strategies,
+            prerace_grid=grid,
+        )
 
     n_cars = len(grid.cars)
     total_laps = grid.total_laps
@@ -554,6 +647,10 @@ def export_all_prerace_bundles(
     *,
     data_dir: Path,
     bundles_dir: Path,
+    sim_cal: SimCalibrationParams | None = None,
+    circuit_prerace_priors: CircuitPreRacePriors | None = None,
+    dnf_hazard: DNFHazardModelBundle | None = None,
+    models_json_override: str | None = None,
 ) -> list[Path]:
     sc_timing = load_sc_timing_bundle(bundles_dir / "sc_timing_model.json")
     written: list[Path] = []
@@ -576,6 +673,10 @@ def export_all_prerace_bundles(
             sc_timing=sc_timing,
             n_rollouts=400,
             seed=42,
+            dnf_hazard=dnf_hazard,
+            sim_cal=sim_cal,
+            circuit_prerace_priors=circuit_prerace_priors,
+            models_json_override=models_json_override,
         )
         dest = bundles_dir / f"prerace_{slug}.json"
         dest.write_text(
