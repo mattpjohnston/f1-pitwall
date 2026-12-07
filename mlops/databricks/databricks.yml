@@ -1,0 +1,49 @@
+bundle:
+  name: f1-strategy-lab-mlops
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for F1 strategy medallion tables and models
+    default: f1_strategy_lab
+  schema:
+    description: Unity Catalog schema name
+    default: causal_strategy
+
+resources:
+  schemas:
+    causal_strategy:
+      name: ${var.schema}
+      catalog_name: ${var.catalog}
+      comment: "Strictly causal OpenF1 medallion tables and MLflow models (no lap_end leakage)."
+
+  jobs:
+    f1_causal_weekend_pipeline:
+      name: "F1 Causal Weekend Medallion & Challenger Gate"
+      tasks:
+        - task_name: medallion_ingest
+          spark_python_task:
+            python_file: ./src/medallion_ingest.py
+            parameters:
+              - "--catalog"
+              - "${var.catalog}"
+              - "--schema"
+              - "${var.schema}"
+        - task_name: train_and_gate
+          depends_on:
+            - task_name: medallion_ingest
+          spark_python_task:
+            python_file: ./src/promotion_gate.py
+            parameters:
+              - "--catalog"
+              - "${var.catalog}"
+              - "--schema"
+              - "${var.schema}"
+
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    mode: production
+    variables:
+      catalog: f1_strategy_lab_prod

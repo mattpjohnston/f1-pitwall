@@ -1,0 +1,22 @@
+# Never commit raw OpenF1/FOM JSON snapshots or generated outputs
+/data/
+/outputs/
+/web/bundles/
+/web/public/bundles/
+
+# Web build artifacts
+web/node_modules/
+web/dist/
+web/.output/
+web/.tanstack/
+web/.wrangler/
+
+# Python / tooling / Rust targets
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+crates/*/target/
+crates/*/pkg/
