@@ -114,6 +114,30 @@ try {
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(SHOT_DIR, "apex-02-decision-console.png") });
 
+  // Verify real-time Safety Car Hawkes timing panel & live prior-SC toggle
+  await page.locator("#sc-forecast-panel").scrollIntoViewIfNeeded();
+  const scTextBefore = await page.locator("#sc-forecast-panel").innerText();
+  await page.locator("#sc-prev-1").click();
+  await page.waitForTimeout(250);
+  const scTextAfter = await page.locator("#sc-forecast-panel").innerText();
+  if (scTextBefore === scTextAfter) {
+    errors.push("SC_FORECAST: clicking #sc-prev-1 did not update forecast readout");
+  }
+  await checkNoTechLeaks("Route / Safety Car Forecast");
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-08-sc-forecast.png") });
+
+  // Switch to Pre-race full GP simulation & verify 20-car forecast table
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator("#session-prerace-btn").click();
+  await page.waitForSelector("#prerace-desk", { timeout: 10000 });
+  const preraceRows = await page.locator("#prerace-desk tbody tr").count();
+  if (preraceRows < 20) {
+    errors.push(`PRERACE_ROWS: expected 20 drivers, got ${preraceRows}`);
+  }
+  await checkNoTechLeaks("Route / Pre-race Simulation");
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-09-prerace.png") });
+
   // Switch to Free Practice session (FP2) & verify timing tower + long-run desk
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.locator("#session-practice-btn").click();
@@ -171,7 +195,9 @@ try {
   await page.waitForFunction(
     () =>
       document.body.innerText.includes("CLIFF-GBDT") &&
+      document.body.innerText.includes("SC-HAWKES") &&
       document.body.innerText.includes("NEGATIVE_REJECTED"),
+    undefined,
     { timeout: 10000 },
   );
   await checkNoTechLeaks("Route /benchmarks");
@@ -184,7 +210,7 @@ try {
     console.error(JSON.stringify({ ok: false, errors }, null, 2));
     process.exit(1);
   }
-  console.log(JSON.stringify({ ok: true, screenshots: 7, errors: [] }));
+  console.log(JSON.stringify({ ok: true, screenshots: 9, errors: [] }));
 } finally {
   server.kill("SIGTERM");
 }

@@ -433,7 +433,76 @@ export interface CopilotResponse {
 }
 
 export type PitWallMode = "replay" | "live";
-export type WeekendSessionKind = "practice" | "qualifying" | "race";
+export type WeekendSessionKind = "practice" | "qualifying" | "prerace" | "race";
+
+export interface LapHazardPoint {
+  lap: number;
+  per_lap_prob: number;
+  first_arrival_prob: number;
+  cum_prob_by_lap: number;
+}
+
+export interface SafetyCarForecast {
+  circuit: string;
+  current_lap: number;
+  total_laps: number;
+  prev_sc_count: number;
+  laps_since_last_sc: number | null;
+  rainfall: number;
+  circuit_prior_rate: number;
+  prob_any_remaining: number;
+  prob_next_5_laps: number;
+  expected_remaining_sc: number;
+  most_likely_lap: number | null;
+  median_next_lap: number | null;
+  expected_next_lap: number | null;
+  lap_profile: LapHazardPoint[];
+}
+
+export interface SCTimingModelBundle {
+  global_lap_rate: number;
+  circuit_sc_rates: Record<string, number>;
+  feature_names: string[];
+  scaler_mean: number[];
+  scaler_scale: number[];
+  coef: number[];
+  intercept: number;
+  restart_decay_tau: number;
+}
+
+export interface PreRaceDriverForecast {
+  grid_position: number;
+  driver_number: number;
+  driver_code: string;
+  team_name: string;
+  start_compound: string;
+  fp2_long_run_pace_s: number | null;
+  fp2_wear_slope_s: number;
+  expected_finish_pos: number;
+  expected_points: number;
+  prob_win: number;
+  prob_podium: number;
+  prob_points: number;
+  p10_finish_pos: number;
+  p50_finish_pos: number;
+  p90_finish_pos: number;
+  grid_delta: number;
+}
+
+export interface PreRaceSimulationBundle {
+  slug: string;
+  year: number;
+  circuit: string;
+  total_laps: number;
+  data_source_label: string;
+  n_rollouts: number;
+  runtime_ms: number;
+  pole_driver_code: string;
+  sc_forecast: SafetyCarForecast;
+  driver_forecasts: PreRaceDriverForecast[];
+  pole_strategies: JointStrategyOption[];
+  prerace_grid: SimInitialGrid;
+}
 
 export interface PracticeStandingRow {
   position: number;

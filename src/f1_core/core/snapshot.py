@@ -80,6 +80,7 @@ class CarSnapshot(BaseModel):
     pred_lap_h5_s: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
     pred_lap_h5_hw80_s: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
     pit_next_lap_prob: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    cliff_prob_next3: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     sim_finish_pos_p50: float | None = Field(default=None, ge=1.0, le=25.0, allow_inf_nan=False)
     sim_finish_pos_p10: float | None = Field(default=None, ge=1.0, le=25.0, allow_inf_nan=False)
     sim_finish_pos_p90: float | None = Field(default=None, ge=1.0, le=25.0, allow_inf_nan=False)
@@ -99,6 +100,11 @@ class RaceSnapshot(BaseModel):
     track_temp: float = Field(ge=-20.0, le=90.0, allow_inf_nan=False)
     rainfall: int = Field(ge=0, le=1)
     sc_hazard_next5: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    sc_prob_remaining: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    prev_sc_count: int = Field(default=0, ge=0)
+    laps_since_last_sc: int | None = Field(default=None, ge=0)
+    sc_most_likely_lap: int | None = Field(default=None, ge=1)
+    sc_median_next_lap: int | None = Field(default=None, ge=1)
     cars: list[CarSnapshot] = Field(default_factory=list)
 
     def to_json_str(self) -> str:

@@ -31,6 +31,8 @@ const MODEL_NOTES: Record<string, string> = {
     "Quantile gradient boosting with online conformal margins cut the 80% Winkler interval score in both 2025 and 2026.",
   "ML-7 Neural Sequence Residual (MLP vs ML-1)":
     "A 64-32 ReLU neural network had higher MAE than regularized boosted trees in both 2025 and 2026 and did not ship.",
+  "ML-8 Safety Car Timing (SC-HAWKES)":
+    "Discrete-time self-exciting survival model that forecasts per-lap Safety Car probability, most likely lap, and post-restart clustering. Beat constant, circuit-only, and GBDT baselines on lap log-loss and remaining-race Brier in both 2025 and 2026.",
 };
 
 const s = stylex.create({

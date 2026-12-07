@@ -3,22 +3,28 @@ import { Link } from "@tanstack/solid-router";
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { compoundColor, compoundLetter, formatTimingGap } from "../lib/format";
 import { buildCausalGridAtLap } from "../lib/lapGridBuilder";
+import { connectLiveOpenF1Stream } from "../lib/liveOpenF1Client";
 import { detectUndercutThreat } from "../lib/pitwallSignals";
 import {
   activeSession,
   caseBundle,
   ensurePitWallData,
+  liveOpenF1Frame,
   liveStatus,
   loadCaseSlug,
   loadQualiSlug,
   manifest,
   pitWallMode,
   practiceBundle,
+  preraceBundle,
   qualiBundle,
+  scTimingModel,
   selectedCaseSlug,
   selectedQualiSlug,
   setActiveSession,
+  setLiveOpenF1Frame,
   setPitWallMode,
+  setPreraceBundle,
   setViewMode,
   storeError,
   viewMode,
@@ -37,9 +43,11 @@ import { AppShellNav } from "./AppShellNav";
 import { LiveWasmSandbox } from "./LiveWasmSandbox";
 import { NashDuelPanel } from "./NashDuelPanel";
 import { PracticeDesk } from "./PracticeDesk";
+import { PreRaceForecastPanel } from "./PreRaceForecastPanel";
 import { QualifyingCallSheet } from "./QualifyingCallSheet";
 import { QualifyingPanel } from "./QualifyingPanel";
 import { RaceDecisionConsole } from "./RaceDecisionConsole";
+import { SafetyCarForecastPanel } from "./SafetyCarForecastPanel";
 import { ScoredPaceChart } from "./ScoredPaceChart";
 import { TrackWebGPUStage } from "./TrackWebGPUStage";
 
@@ -539,6 +547,24 @@ export function PitWallWorkspace() {
     },
   );
 
+  // Connect to live OpenF1 WebSocket stream only when the Python server detects an active FIA session.
+  createEffect(
+    () => [pitWallMode(), liveStatus()] as const,
+    ([mode, status]) => {
+      if (mode !== "live" || status?.state !== "live_active") {
+        setLiveOpenF1Frame(null);
+        return;
+      }
+      return connectLiveOpenF1Stream(status, {
+        onFrame: (frame) => {
+          setLiveOpenF1Frame(frame);
+          setLiveLap(frame.lap_number);
+          setLapNumber(frame.lap_number);
+        },
+      });
+    },
+  );
+
   // Live clock ticker supporting both Race laps and Practice minutes without future peeking.
   createEffect(
     () =>
@@ -617,6 +643,13 @@ export function PitWallWorkspace() {
   const safeLapNumber = createMemo(() => Math.min(lapNumber(), effectiveMaxLap()));
 
   const currentFrame = createMemo(() => {
+    if (
+      pitWallMode() === "live" &&
+      liveStatus()?.state === "live_active" &&
+      liveOpenF1Frame() !== null
+    ) {
+      return liveOpenF1Frame();
+    }
     const b = caseBundle();
     if (!b || b.lap_timeline.length === 0) return null;
     const target = safeLapNumber();
@@ -703,6 +736,43 @@ export function PitWallWorkspace() {
     return rows.find((r) => r.driver_number === activeDriverNum()) ?? rows[0] ?? null;
   });
 
+  // Synthesize a Lap-0 starting grid frame for the 3D circuit during Pre-race simulation mode.
+  const preraceStageFrame = createMemo<LapTimelineFrame | null>(() => {
+    const pr = preraceBundle();
+    if (!pr || pr.driver_forecasts.length === 0) return null;
+    const byGrid = [...pr.driver_forecasts].sort((a, b) => a.grid_position - b.grid_position);
+    return {
+      lap_number: 1,
+      track_status: "GREEN",
+      track_temp: 32.0,
+      rainfall: pr.sc_forecast.rainfall,
+      sc_hazard_next5: pr.sc_forecast.prob_next_5_laps,
+      cars: byGrid.map((row, idx) => ({
+        driver_number: row.driver_number,
+        driver_code: row.driver_code,
+        team_name: row.team_name,
+        live_position: row.grid_position,
+        pit_corrected_position: Math.max(1, Math.round(row.expected_finish_pos)),
+        stops_completed: 0,
+        compound: row.start_compound,
+        tyre_age: 0,
+        gap_to_leader_s: idx * 0.42,
+        unserved_penalty_s: 0,
+        has_unserved_drive_through: false,
+        deg_slope_mean: row.fp2_wear_slope_s,
+        pred_lap_h1_s: row.fp2_long_run_pace_s,
+        pred_lap_h5_s: row.fp2_long_run_pace_s,
+        pred_lap_h5_hw80_s: null,
+        pit_next_lap_prob: null,
+      })),
+    };
+  });
+
+  const activePreraceDriver = createMemo(() => {
+    const rows = preraceBundle()?.driver_forecasts ?? [];
+    return rows.find((r) => r.driver_number === activeDriverNum()) ?? rows[0] ?? null;
+  });
+
   const undercutThreat = createMemo(() =>
     activeSession() === "race" ? detectUndercutThreat(currentFrame(), activeDriverNum()) : null,
   );
@@ -745,6 +815,7 @@ export function PitWallWorkspace() {
   const sessionTitleLabel = createMemo(() => {
     if (activeSession() === "practice") return practiceBundle()?.session_name ?? "Practice 2";
     if (activeSession() === "qualifying") return `Qualifying · ${qualiStage()}`;
+    if (activeSession() === "prerace") return "Pre-race simulation";
     return "Grand Prix";
   });
 
@@ -761,7 +832,9 @@ export function PitWallWorkspace() {
               ? currentFrame()
               : activeSession() === "practice"
                 ? practiceStageFrame()
-                : null
+                : activeSession() === "prerace"
+                  ? preraceStageFrame()
+                  : null
           }
           targetDriverNumber={activeDriverNum()}
           camMode={camMode()}
@@ -824,6 +897,15 @@ export function PitWallWorkspace() {
                 onClick={() => switchSession("qualifying")}
               >
                 Qualifying
+              </button>
+              <button
+                id="session-prerace-btn"
+                type="button"
+                aria-pressed={activeSession() === "prerace" ? "true" : "false"}
+                {...stylex.attrs(s.segBtn, activeSession() === "prerace" && s.segBtnActive)}
+                onClick={() => switchSession("prerace")}
+              >
+                Pre-race
               </button>
               <button
                 id="session-race-btn"
@@ -1033,6 +1115,50 @@ export function PitWallWorkspace() {
                         {viewMode() === "engineer"
                           ? `${Math.round(row.prob_advance_q3 * 100)}%`
                           : `${row.soft_sets_used}S`}
+                      </span>
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
+
+          <Show when={activeSession() === "prerace"}>
+            <div {...stylex.attrs(s.towerHead)}>
+              <span>PRE-RACE · {preraceBundle()?.total_laps ?? 57}L</span>
+              <span>{viewMode() === "engineer" ? "WIN %" : "EXP PTS"}</span>
+            </div>
+            <div {...stylex.attrs(s.towerList)}>
+              <For each={preraceBundle()?.driver_forecasts ?? []}>
+                {(row, idx) => {
+                  const isSel = row.driver_number === activeDriverNum();
+                  return (
+                    <button
+                      type="button"
+                      {...stylex.attrs(s.towerRow, isSel && s.towerRowTarget)}
+                      onClick={() => setFocusedDriver(row.driver_number)}
+                    >
+                      <span style={{ color: "#8a909e" }}>P{idx() + 1}</span>
+                      <strong>{row.driver_code}</strong>
+                      <span
+                        {...stylex.attrs(s.compDot)}
+                        style={{ "background-color": compoundColor(row.start_compound) }}
+                      >
+                        {compoundLetter(row.start_compound)}
+                      </span>
+                      <span style={{ color: "#9298a6", "font-size": "11px" }}>
+                        G{row.grid_position}
+                      </span>
+                      <span
+                        style={{
+                          "text-align": "right",
+                          color: isSel ? "#ff4d00" : "#9298a6",
+                          "font-size": "11px",
+                        }}
+                      >
+                        {viewMode() === "engineer"
+                          ? `${(row.prob_win * 100).toFixed(0)}%`
+                          : `${row.expected_points.toFixed(1)}p`}
                       </span>
                     </button>
                   );
@@ -1291,6 +1417,80 @@ export function PitWallWorkspace() {
           )}
         </Show>
 
+        <Show when={activeSession() === "prerace" && activePreraceDriver()}>
+          {(drv) => (
+            <aside
+              {...stylex.attrs(s.rightHud, isLightTheme() && s.glassLight)}
+              aria-label="Pre-race Driver Projection"
+            >
+              <div {...stylex.attrs(s.hudDriverTitle)}>
+                <span
+                  style={{
+                    "font-family": "var(--font-mono)",
+                    "font-size": "11px",
+                    color: "#ff4d00",
+                  }}
+                >
+                  CAR #{drv().driver_number} · {drv().team_name}
+                </span>
+                <span
+                  style={{
+                    "font-family": "var(--font-mono)",
+                    "font-size": "11px",
+                    color: "#9298a6",
+                  }}
+                >
+                  Grid P{drv().grid_position}
+                </span>
+              </div>
+              <div {...stylex.attrs(s.hudBigStat)}>
+                {drv().driver_code} · E[P{drv().expected_finish_pos.toFixed(1)}]
+              </div>
+              <div {...stylex.attrs(s.hudCallBox)}>
+                <div {...stylex.attrs(s.hudCallStamp)}>
+                  Win {(drv().prob_win * 100).toFixed(1)}% · Podium{" "}
+                  {(drv().prob_podium * 100).toFixed(0)}%
+                </div>
+                <div {...stylex.attrs(s.hudCallMeta)}>
+                  Start {drv().start_compound} · Expected {drv().expected_points.toFixed(1)} pts
+                </div>
+              </div>
+              <div {...stylex.attrs(s.hudMetaGrid)}>
+                <div>
+                  <div {...stylex.attrs(s.hudLabel)}>Finish band</div>
+                  <div {...stylex.attrs(s.hudVal)}>
+                    P{drv().p10_finish_pos} to P{drv().p90_finish_pos}
+                  </div>
+                </div>
+                <div>
+                  <div {...stylex.attrs(s.hudLabel)}>Points chance</div>
+                  <div {...stylex.attrs(s.hudVal)}>{(drv().prob_points * 100).toFixed(0)}%</div>
+                </div>
+                <Show when={viewMode() === "engineer"}>
+                  <div>
+                    <div {...stylex.attrs(s.hudLabel)}>FP2 wear slope</div>
+                    <div {...stylex.attrs(s.hudVal)}>
+                      {drv().fp2_wear_slope_s >= 0 ? "+" : ""}
+                      {drv().fp2_wear_slope_s.toFixed(3)} s/L
+                    </div>
+                  </div>
+                  <div>
+                    <div {...stylex.attrs(s.hudLabel)}>Lap-0 SC odds</div>
+                    <div {...stylex.attrs(s.hudVal)}>
+                      {preraceBundle()
+                        ? `${(preraceBundle()!.sc_forecast.prob_any_remaining * 100).toFixed(0)}%`
+                        : "—"}
+                    </div>
+                  </div>
+                </Show>
+              </div>
+              <a href="#prerace-desk" {...stylex.attrs(s.papayaBtn)}>
+                Open full GP forecast
+              </a>
+            </aside>
+          )}
+        </Show>
+
         {/* Bottom Floating Transport & Camera Control Pill */}
         <div {...stylex.attrs(s.bottomDock, isLightTheme() && s.glassLight)}>
           <div {...stylex.attrs(s.dockGroup)}>
@@ -1387,8 +1587,21 @@ export function PitWallWorkspace() {
             </div>
           </Show>
 
+          <Show when={activeSession() === "prerace" && preraceBundle()}>
+            {(pr) => (
+              <div {...stylex.attrs(s.dockGroup)} style={{ "justify-content": "center" }}>
+                <span
+                  class="mono"
+                  style={{ "font-size": "12px", "font-weight": "700", "white-space": "nowrap" }}
+                >
+                  LAP 0 TO {pr().total_laps} · {pr().n_rollouts} ROLLOUTS
+                </span>
+              </div>
+            )}
+          </Show>
+
           <Show
-            when={activeSession() === "qualifying"}
+            when={activeSession() === "qualifying" || activeSession() === "prerace"}
             fallback={
               <Show
                 when={pitWallMode() === "live"}
@@ -1461,9 +1674,18 @@ export function PitWallWorkspace() {
               </Show>
             }
           >
-            <Link to="/qualifying" {...stylex.attrs(s.camBtn)}>
-              20Hz telemetry
-            </Link>
+            <Show
+              when={activeSession() === "prerace"}
+              fallback={
+                <Link to="/qualifying" {...stylex.attrs(s.camBtn)}>
+                  20Hz telemetry
+                </Link>
+              }
+            >
+              <a href="#prerace-desk" {...stylex.attrs(s.camBtn)}>
+                Full forecast
+              </a>
+            </Show>
           </Show>
         </div>
       </section>
@@ -1496,6 +1718,15 @@ export function PitWallWorkspace() {
                   setRejoinDelayS(delay);
                 }}
                 onJumpToLap={(lap) => setLapNumber(Math.min(lap, effectiveMaxLap()))}
+              />
+
+              <SafetyCarForecastPanel
+                model={scTimingModel()}
+                circuit={b().circuit}
+                currentLap={safeLapNumber()}
+                totalLaps={b().total_laps}
+                framesUpToLap={b().lap_timeline.filter((f) => f.lap_number <= safeLapNumber())}
+                rainfallNow={currentFrame()?.rainfall ?? 0}
               />
 
               <Show
@@ -1602,6 +1833,17 @@ export function PitWallWorkspace() {
           <PracticeDesk
             bundle={practiceBundle()}
             viewMode={viewMode()}
+            onSwitchEngineer={() => setViewMode("engineer")}
+          />
+        </Show>
+
+        {/* PRE-RACE FULL GP SIMULATION DESK */}
+        <Show when={activeSession() === "prerace"}>
+          <PreRaceForecastPanel
+            bundle={preraceBundle()}
+            scModel={scTimingModel()}
+            viewMode={viewMode()}
+            onBundleUpdate={(next) => setPreraceBundle(next)}
             onSwitchEngineer={() => setViewMode("engineer")}
           />
         </Show>

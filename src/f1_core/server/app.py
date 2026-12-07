@@ -34,16 +34,19 @@ from f1_core.ingest.qualifying import (
     discover_qualifying_sessions,
     load_qualifying_session,
 )
+from f1_core.models.live_registry import LiveMLModels, load_live_models
 from f1_core.models.pace_bayes import PriorParams, fit_priors
 from f1_core.models.pit_policy import DryCompound
 from f1_core.models.practice import PracticeIntelligenceBundle, build_practice_bundle
 from f1_core.models.qualifying import QualifyingIntelligenceBundle, build_qualifying_intelligence
+from f1_core.models.sc_timing import SafetyCarForecast
 from f1_core.server.copilot import (
     CopilotQueryRequest,
     CopilotResponse,
     run_pitwall_copilot,
 )
 from f1_core.sim.grid import NashPitDuelResult, PitWindowRegretCurve, SimInitialGrid
+from f1_core.sim.prerace import PreRaceSimulationBundle, simulate_prerace_full_gp
 from f1_core.sim.rust_accel import solve_nash_pit_duel_rust, sweep_pit_window_rust
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data"
@@ -108,6 +111,18 @@ class LiveScenarioRequest(BaseModel):
     rival_driver_number: int | None = Field(default=None, ge=1, le=99)
     next_compound: DryCompound = "HARD"
     n_rollouts: int = Field(default=200, ge=40, le=600)
+    seed: int = Field(default=42, ge=0)
+
+
+class PreRaceSimulateRequest(BaseModel):
+    """Request payload to re-run a pre-race full Grand Prix simulation from FP2 + Qualifying."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    slug: str = Field(min_length=1)
+    start_compound: DryCompound = "MEDIUM"
+    rainfall: int = Field(default=0, ge=0, le=1)
+    n_rollouts: int = Field(default=300, ge=80, le=800)
     seed: int = Field(default=42, ge=0)
 
 
@@ -186,24 +201,38 @@ def create_app(
     )
     quali_cache: dict[str, QualifyingIntelligenceBundle] = {}
     practice_cache: dict[str, PracticeIntelligenceBundle] = {}
+    prerace_cache: dict[str, PreRaceSimulationBundle] = {}
 
-    priors_cache: PriorParams | None = None
+    live_models_cache: LiveMLModels | None = None
 
     def _get_specs() -> list[RaceSpec]:
         return discover_cached_races(resolved_data_dir, require_pits=False)
 
-    def _get_priors() -> PriorParams:
-        nonlocal priors_cache
-        if priors_cache is not None:
-            return priors_cache
+    def _get_live_models() -> LiveMLModels:
+        nonlocal live_models_cache
+        if live_models_cache is not None:
+            return live_models_cache
         specs = _get_specs()
         train_specs = [s for s in specs if s.split == "train_2024"][:8]
-        if train_specs:
-            train_races = [load_race(s, resolved_data_dir) for s in train_specs]
-            priors_cache = fit_priors(train_races)
-        else:
-            priors_cache = _default_priors()
-        return priors_cache
+        fallback_priors = (
+            fit_priors([load_race(s, resolved_data_dir) for s in train_specs])
+            if train_specs
+            else _default_priors()
+        )
+        live_models_cache = load_live_models(
+            bundles_dir=resolved_bundles_dir,
+            fallback_priors=fallback_priors,
+        )
+        return live_models_cache
+
+    def _make_engine() -> StrategyEngine:
+        models = _get_live_models()
+        return StrategyEngine(
+            models.priors,
+            hybrid_bundle=models.hybrid_bundle,
+            pit_policy=models.pit_policy,
+            sc_timing=models.sc_timing,
+        )
 
     def _find_spec(session_key: int) -> RaceSpec | None:
         return next((s for s in _get_specs() if s.session_key == session_key), None)
@@ -242,7 +271,7 @@ def create_app(
             )
         race = load_race(spec, resolved_data_dir)
         stream = build_event_stream(race, resolved_data_dir)
-        engine = StrategyEngine(_get_priors())
+        engine = _make_engine()
         engine.reset(spec.session_key, spec.year, spec.circuit, race.total_laps)
         for ev in stream:
             if isinstance(ev, LapEvent) and ev.lap.lap_number > lap_number:
@@ -269,7 +298,7 @@ def create_app(
 
         race = load_race(spec, resolved_data_dir)
         stream = build_event_stream(race, resolved_data_dir)
-        engine = StrategyEngine(_get_priors())
+        engine = _make_engine()
         engine.reset(spec.session_key, spec.year, spec.circuit, race.total_laps)
 
         current_lap = 0
@@ -329,6 +358,71 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(err)) from err
         practice_cache[slug] = bundle
         return bundle
+
+    @get("/api/prerace/{slug:str}", sync_to_thread=False)
+    def get_prerace_simulation(slug: FromPath[str]) -> PreRaceSimulationBundle:
+        if slug in prerace_cache:
+            return prerace_cache[slug]
+        cached_file = resolved_bundles_dir / f"prerace_{slug}.json"
+        if cached_file.is_file():
+            bundle = PreRaceSimulationBundle.model_validate_json(
+                cached_file.read_text(encoding="utf-8")
+            )
+            prerace_cache[slug] = bundle
+            return bundle
+        raise HTTPException(status_code=404, detail=f"No pre-race bundle for {slug}")
+
+    @post("/api/prerace/simulate", status_code=200, sync_to_thread=False)
+    def post_prerace_simulate(data: JSONBody[PreRaceSimulateRequest]) -> PreRaceSimulationBundle:
+        models = _get_live_models()
+        if models.sc_timing is None:
+            raise HTTPException(status_code=503, detail="Safety Car timing model not loaded")
+        try:
+            practice = build_practice_bundle(data.slug, data_dir=resolved_data_dir)
+        except FileNotFoundError as err:
+            raise HTTPException(status_code=404, detail=str(err)) from err
+        case_path = resolved_bundles_dir / f"case_{data.slug}.json"
+        if not case_path.is_file():
+            raise HTTPException(status_code=404, detail=f"Missing circuit priors for {data.slug}")
+        case_raw = json.loads(case_path.read_text(encoding="utf-8"))
+        circuit_priors = SimInitialGrid.model_validate(case_raw["sim_grid"])
+        quali_path = resolved_bundles_dir / f"quali_{data.slug}.json"
+        qualifying = (
+            QualifyingIntelligenceBundle.model_validate_json(quali_path.read_text(encoding="utf-8"))
+            if quali_path.is_file()
+            else None
+        )
+        return simulate_prerace_full_gp(
+            practice=practice,
+            qualifying=qualifying,
+            circuit_priors=circuit_priors,
+            sc_timing=models.sc_timing,
+            start_compound=data.start_compound,
+            rainfall=data.rainfall,
+            n_rollouts=data.n_rollouts,
+            seed=data.seed,
+        )
+
+    @get("/api/sc-forecast", sync_to_thread=False)
+    def get_sc_forecast(
+        circuit: FromQuery[str] = "Sakhir",
+        current_lap: FromQuery[int] = 0,
+        total_laps: FromQuery[int] = 57,
+        rainfall: FromQuery[int] = 0,
+        prev_sc_count: FromQuery[int] = 0,
+        laps_since_last_sc: FromQuery[int | None] = None,
+    ) -> SafetyCarForecast:
+        models = _get_live_models()
+        if models.sc_timing is None:
+            raise HTTPException(status_code=503, detail="Safety Car timing model not loaded")
+        return models.sc_timing.forecast(
+            circuit=circuit,
+            current_lap=max(0, current_lap),
+            total_laps=max(1, total_laps),
+            rainfall=1 if rainfall > 0 else 0,
+            prev_sc_count=max(0, prev_sc_count),
+            laps_since_last_sc=laps_since_last_sc,
+        )
 
     @post("/api/strategy/nash-duel", status_code=200, sync_to_thread=False)
     def post_nash_duel(data: JSONBody[NashDuelRequest]) -> NashPitDuelResult:
@@ -500,7 +594,7 @@ def create_app(
         normalizer = IncrementalRaceNormalizer(
             session_key=sess.session_key, year=sess.year, circuit=sess.circuit
         )
-        engine = StrategyEngine(_get_priors())
+        engine = _make_engine()
         engine.reset(sess.session_key, sess.year, sess.circuit, sess.scheduled_laps)
         try:
             while True:
@@ -582,6 +676,9 @@ def create_app(
             get_qualifying_sessions,
             get_qualifying_intelligence,
             get_practice_intelligence,
+            get_prerace_simulation,
+            post_prerace_simulate,
+            get_sc_forecast,
             post_nash_duel,
             post_copilot_query,
             get_live_status,

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { CaseStudyAuditBundle, LapTimelineFrame, SimInitialGrid } from "../types";
+import type {
+  CaseStudyAuditBundle,
+  LapTimelineFrame,
+  SCTimingModelBundle,
+  SimInitialGrid,
+} from "../types";
 import { buildCausalGridAtLap, computeRejoinProjection } from "./lapGridBuilder";
 import { buildLiveAlertFeed, detectPitWindowBanner, detectUndercutThreat } from "./pitwallSignals";
+import { computeSafetyCarForecast, deriveCausalSCHistory } from "./scForecast";
 
 function makeBaseGrid(): SimInitialGrid {
   return {
@@ -232,5 +238,69 @@ describe("pitwallSignals & rejoin projection", () => {
     const rejoin = computeRejoinProjection(frames[0], 81, 22.5, 0.5);
     expect(rejoin).not.toBeNull();
     expect(rejoin!.projectedPosition).toBe(2);
+  });
+});
+
+describe("SC-HAWKES client forecast & causal history", () => {
+  const sampleModel: SCTimingModelBundle = {
+    global_lap_rate: 0.018,
+    circuit_sc_rates: { Sakhir: 0.016, Melbourne: 0.032 },
+    feature_names: [
+      "is_lap1",
+      "is_lap2_3",
+      "lap_frac",
+      "is_late_phase",
+      "circuit_prior_rate",
+      "rainfall",
+      "prev_sc_count",
+      "restart_excite",
+    ],
+    scaler_mean: [0.018, 0.035, 0.5, 0.35, 0.018, 0.08, 0.4, 0.05],
+    scaler_scale: [0.13, 0.18, 0.28, 0.48, 0.01, 0.27, 0.65, 0.17],
+    coef: [0.33, 0.12, -0.05, -0.18, 0.14, 0.16, 0.07, 0.21],
+    intercept: -4.1,
+    restart_decay_tau: 2.5,
+  };
+
+  it("derives causal SC count and restart gap strictly from frames up to current lap", () => {
+    const frames: LapTimelineFrame[] = [
+      { ...makeFrames()[0], lap_number: 10, track_status: "GREEN" },
+      { ...makeFrames()[1], lap_number: 11, track_status: "SC" },
+      { ...makeFrames()[0], lap_number: 12, track_status: "GREEN" },
+      { ...makeFrames()[0], lap_number: 14, track_status: "GREEN" },
+    ];
+    expect(deriveCausalSCHistory(frames.slice(0, 1))).toEqual({
+      prevScCount: 0,
+      lapsSinceLastSc: null,
+      isNeutralizedNow: false,
+    });
+    expect(deriveCausalSCHistory(frames)).toEqual({
+      prevScCount: 1,
+      lapsSinceLastSc: 3,
+      isNeutralizedNow: false,
+    });
+  });
+
+  it("raises next-5-lap and remaining SC probability right after a prior SC restart", () => {
+    const clean = computeSafetyCarForecast(sampleModel, {
+      circuit: "Sakhir",
+      currentLap: 15,
+      totalLaps: 57,
+      rainfall: 0,
+      prevScCount: 0,
+      lapsSinceLastSc: null,
+    });
+    const postRestart = computeSafetyCarForecast(sampleModel, {
+      circuit: "Sakhir",
+      currentLap: 15,
+      totalLaps: 57,
+      rainfall: 0,
+      prevScCount: 1,
+      lapsSinceLastSc: 1,
+    });
+    expect(postRestart.prob_next_5_laps).toBeGreaterThan(clean.prob_next_5_laps);
+    expect(postRestart.prob_any_remaining).toBeGreaterThan(clean.prob_any_remaining);
+    expect(postRestart.most_likely_lap).toBe(16);
+    expect(clean.lap_profile.length).toBe(42);
   });
 });

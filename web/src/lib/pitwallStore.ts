@@ -2,10 +2,13 @@ import { createSignal } from "solid-js";
 import type {
   BenchmarkManifestBundle,
   CaseStudyAuditBundle,
+  LapTimelineFrame,
   LiveStatusResponse,
   PitWallMode,
   PracticeIntelligenceBundle,
+  PreRaceSimulationBundle,
   QualifyingIntelligenceBundle,
+  SCTimingModelBundle,
   ViewMode,
   WeekendSessionKind,
 } from "../types";
@@ -14,7 +17,9 @@ import {
   fetchLiveStatus,
   fetchManifestBundle,
   fetchPracticeBundle,
+  fetchPreRaceBundle,
   fetchQualifyingBundle,
+  fetchSCTimingModel,
   probeLiveReplayServer,
 } from "./raceBundles";
 
@@ -26,28 +31,34 @@ const [pitWallMode, setPitWallMode] = createSignal<PitWallMode>("replay");
 const [manifest, setManifest] = createSignal<BenchmarkManifestBundle | null>(null);
 const [caseBundle, setCaseBundle] = createSignal<CaseStudyAuditBundle | null>(null);
 const [practiceBundle, setPracticeBundle] = createSignal<PracticeIntelligenceBundle | null>(null);
+const [preraceBundle, setPreraceBundle] = createSignal<PreRaceSimulationBundle | null>(null);
 const [qualiBundle, setQualiBundle] = createSignal<QualifyingIntelligenceBundle | null>(null);
+const [scTimingModel, setScTimingModel] = createSignal<SCTimingModelBundle | null>(null);
 const [liveRaceCount, setLiveRaceCount] = createSignal<number | null>(null);
 const [liveStatus, setLiveStatus] = createSignal<LiveStatusResponse | null>(null);
+const [liveOpenF1Frame, setLiveOpenF1Frame] = createSignal<LapTimelineFrame | null>(null);
 const [storeError, setStoreError] = createSignal<string | null>(null);
 
 let bootPromise: Promise<void> | null = null;
 const caseCache = new Map<string, CaseStudyAuditBundle>();
 const practiceCache = new Map<string, PracticeIntelligenceBundle>();
+const preraceCache = new Map<string, PreRaceSimulationBundle>();
 const qualiCache = new Map<string, QualifyingIntelligenceBundle>();
 
 export async function ensurePitWallData(): Promise<void> {
   if (!bootPromise) {
     bootPromise = (async () => {
       try {
-        const [m, liveN, status] = await Promise.all([
+        const [m, liveN, status, scModel] = await Promise.all([
           fetchManifestBundle(),
           probeLiveReplayServer(),
           fetchLiveStatus(),
+          fetchSCTimingModel(),
         ]);
         setManifest(m);
         setLiveRaceCount(liveN);
         setLiveStatus(status);
+        setScTimingModel(scModel);
         if (status?.state === "live_active" && status.active_session?.session_category) {
           setActiveSession(status.active_session.session_category);
           setPitWallMode("live");
@@ -79,12 +90,28 @@ export async function loadPracticeSlug(slug: string): Promise<void> {
   }
 }
 
+export async function loadPreRaceSlug(slug: string): Promise<void> {
+  const cached = preraceCache.get(slug);
+  if (cached) {
+    setPreraceBundle(cached);
+    return;
+  }
+  try {
+    const pr = await fetchPreRaceBundle(slug);
+    preraceCache.set(slug, pr);
+    setPreraceBundle(pr);
+  } catch {
+    // Non-fatal if pre-race bundle is missing for a custom slug
+  }
+}
+
 export async function loadCaseSlug(
   slug: string,
   mOverride?: BenchmarkManifestBundle | null,
 ): Promise<void> {
   setSelectedCaseSlug(slug);
   void loadPracticeSlug(slug);
+  void loadPreRaceSlug(slug);
   if (slug === "2025_sakhir" || slug === "2025_silverstone") {
     void loadQualiSlug(slug);
   }
@@ -123,16 +150,21 @@ export async function loadQualiSlug(slug: string): Promise<void> {
 export {
   activeSession,
   caseBundle,
+  liveOpenF1Frame,
   liveRaceCount,
   liveStatus,
   manifest,
   pitWallMode,
   practiceBundle,
+  preraceBundle,
   qualiBundle,
+  scTimingModel,
   selectedCaseSlug,
   selectedQualiSlug,
   setActiveSession,
+  setLiveOpenF1Frame,
   setPitWallMode,
+  setPreraceBundle,
   setViewMode,
   storeError,
   viewMode,

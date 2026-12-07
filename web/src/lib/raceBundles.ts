@@ -1,9 +1,12 @@
 import type {
   BenchmarkManifestBundle,
   CaseStudyAuditBundle,
+  DryCompound,
   LiveStatusResponse,
   PracticeIntelligenceBundle,
+  PreRaceSimulationBundle,
   QualifyingIntelligenceBundle,
+  SCTimingModelBundle,
 } from "../types";
 
 export async function fetchManifestBundle(): Promise<BenchmarkManifestBundle> {
@@ -34,6 +37,47 @@ export async function fetchPracticeBundle(slug: string): Promise<PracticeIntelli
   const resp = await fetch(`/bundles/practice_${slug}.json`);
   if (!resp.ok) throw new Error(`HTTP ${resp.status} loading practice_${slug}.json`);
   return (await resp.json()) as PracticeIntelligenceBundle;
+}
+
+export async function fetchPreRaceBundle(slug: string): Promise<PreRaceSimulationBundle> {
+  const resp = await fetch(`/bundles/prerace_${slug}.json`);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status} loading prerace_${slug}.json`);
+  return (await resp.json()) as PreRaceSimulationBundle;
+}
+
+export async function fetchSCTimingModel(): Promise<SCTimingModelBundle | null> {
+  try {
+    const resp = await fetch("/bundles/sc_timing_model.json");
+    if (!resp.ok) return null;
+    return (await resp.json()) as SCTimingModelBundle;
+  } catch {
+    return null;
+  }
+}
+
+export async function postPreRaceSimulate(payload: {
+  slug: string;
+  start_compound: DryCompound;
+  rainfall: number;
+  n_rollouts?: number;
+}): Promise<PreRaceSimulationBundle | null> {
+  if (!isLiveServerPresent()) return null;
+  try {
+    const resp = await fetch("/api/prerace/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: payload.slug,
+        start_compound: payload.start_compound,
+        rainfall: payload.rainfall,
+        n_rollouts: payload.n_rollouts ?? 300,
+      }),
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as PreRaceSimulationBundle;
+  } catch {
+    return null;
+  }
 }
 
 export function isLiveServerPresent(): boolean {
