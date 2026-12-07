@@ -2,7 +2,6 @@ import * as stylex from "@stylexjs/stylex";
 import { createEffect, createSignal, onSettled } from "solid-js";
 import { getTeamColor, getTrackProfile } from "../data/circuits";
 import { compoundColor } from "../lib/format";
-import { tokens } from "../styles/tokens.stylex";
 import type {
   CameraMode,
   GpsTrackPoint,
@@ -58,23 +57,19 @@ const styles = stylex.create({
   wrapper: {
     position: "relative",
     width: "100%",
-    height: "470px",
-    borderRadius: "8px",
+    height: "520px",
     overflow: "hidden",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: tokens.borderSubtle,
-    backgroundColor: "#070a0f",
+    backgroundColor: "#050507",
     "@media (max-width: 720px)": {
-      height: "320px",
+      height: "360px",
     },
   },
   wrapperLight: {
-    backgroundColor: "#edf0f5",
+    backgroundColor: "#f0f1ec",
   },
   wrapperFullBleed: {
     height: "100%",
-    minHeight: "100dvh",
+    minHeight: "88dvh",
     borderWidth: "0",
     borderRadius: "0",
   },
@@ -267,6 +262,7 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
       cursorNorm: props.telemetryCursorNorm ?? null,
       driverACode: props.driverACode ?? "A",
       driverBCode: props.driverBCode ?? "B",
+      fullBleed: Boolean(props.fullBleed),
     };
 
     const syncLatest = () => {
@@ -285,6 +281,7 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
       latest.cursorNorm = props.telemetryCursorNorm ?? null;
       latest.driverACode = props.driverACode ?? "A";
       latest.driverBCode = props.driverBCode ?? "B";
+      latest.fullBleed = Boolean(props.fullBleed);
     };
 
     const setCameraPreset = (mode: CameraMode) => {
@@ -382,20 +379,43 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
         }
 
         const scene = new THREE.Scene();
-        scene.background = new THREE.Color(latest.isLight ? "#edf0f5" : "#070a0f");
-        scene.fog = new THREE.FogExp2(latest.isLight ? "#edf0f5" : "#070a0f", 0.014);
+        scene.background = new THREE.Color(latest.isLight ? "#f0f1ec" : "#050507");
+        scene.fog = new THREE.FogExp2(latest.isLight ? "#f0f1ec" : "#050507", 0.012);
 
         const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.2, 180);
 
-        // Precision Studio CAD Lighting (clean rim + soft top key, zero muddy shadows)
-        const hemi = new THREE.HemisphereLight("#dbeafe", "#0f172a", 1.15);
+        // Precision Studio CAD Lighting (warm papaya rim + cool telemetry key)
+        const hemi = new THREE.HemisphereLight("#e2e8f0", "#090a0f", 1.25);
         scene.add(hemi);
-        const keyLight = new THREE.DirectionalLight("#f8fafc", 1.8);
+        const keyLight = new THREE.DirectionalLight("#ffffff", 1.9);
         keyLight.position.set(14, 26, 12);
         scene.add(keyLight);
-        const rimLight = new THREE.DirectionalLight("#38bdf8", 0.9);
-        rimLight.position.set(-18, 12, -16);
+        const rimLight = new THREE.DirectionalLight("#ff4d00", 0.75);
+        rimLight.position.set(-18, 10, -16);
         scene.add(rimLight);
+
+        // Subtle animated radar pulse ring sweeping across the telemetry datum plane
+        const pulseRingGeo = new THREE.RingGeometry(0.96, 1.0, 96).rotateX(-Math.PI / 2);
+        const pulseRingMat = new THREE.MeshBasicMaterial({
+          color: latest.isLight ? "#d93d00" : "#ff4d00",
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+        });
+        const pulseRing = new THREE.Mesh(pulseRingGeo, pulseRingMat);
+        pulseRing.position.y = 0.015;
+        scene.add(pulseRing);
+
+        // Soft radial under-track telemetry spotlight floor
+        const glowFloorGeo = new THREE.CircleGeometry(18.5, 72).rotateX(-Math.PI / 2);
+        const glowFloorMat = new THREE.MeshBasicMaterial({
+          color: latest.isLight ? "#e2e4dc" : "#0b111c",
+          transparent: true,
+          opacity: 0.75,
+        });
+        const glowFloor = new THREE.Mesh(glowFloorGeo, glowFloorMat);
+        glowFloor.position.y = 0.004;
+        scene.add(glowFloor);
 
         // Precision Radial Telemetry CAD Grid on datum plane y = 0
         const gridGroup = new THREE.Group();
@@ -751,6 +771,7 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
         cursorPillar.visible = false;
         scene.add(cursorPillar);
 
+        syncLatest();
         buildCircuitMeshes();
         setStageReady(true);
 
@@ -802,11 +823,19 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
 
           const desiredKey = `${latest.slug}|${latest.overlayMode}|${latest.isLight}|${latest.gpsSpline?.length ?? 0}|${latest.miniSectors.length}`;
           if (desiredKey !== builtKey) {
-            scene.background = new THREE.Color(latest.isLight ? "#edf0f5" : "#070a0f");
-            scene.fog = new THREE.FogExp2(latest.isLight ? "#edf0f5" : "#070a0f", 0.014);
+            scene.background = new THREE.Color(latest.isLight ? "#f0f1ec" : "#050507");
+            scene.fog = new THREE.FogExp2(latest.isLight ? "#f0f1ec" : "#050507", 0.012);
+            glowFloorMat.color.set(latest.isLight ? "#e2e4dc" : "#0b111c");
+            pulseRingMat.color.set(latest.isLight ? "#d93d00" : "#ff4d00");
             buildGrid(latest.isLight);
             buildCircuitMeshes();
           }
+
+          // Smooth expanding telemetry radar ring (6.5s sweep cycle)
+          const pulsePhase = (now * 0.000155) % 1;
+          const pulseRadius = 3.5 + pulsePhase * 19.5;
+          pulseRing.scale.set(pulseRadius, 1, pulseRadius);
+          pulseRingMat.opacity = (1 - pulsePhase) * (latest.isLight ? 0.14 : 0.22);
 
           const screenLabels: {
             x: number;
@@ -1090,16 +1119,18 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
               }
             }
 
-            // Top-left pit-wall telemetry header badge
-            hCtx.textAlign = "left";
-            hCtx.fillStyle = latest.isLight ? "#0f172a" : "#eef2f7";
-            hCtx.font = "600 12px 'Plus Jakarta Sans', system-ui, sans-serif";
-            const gpsTag = builtCircuit.usesRealGps ? "FIA GPS Track Geometry" : "Circuit Model";
-            hCtx.fillText(
-              `${builtCircuit.name}  |  ${builtCircuit.lengthKm}  |  ${gpsTag}`,
-              14,
-              20,
-            );
+            // Top-left pit-wall telemetry header badge (suppressed when full-bleed HTML hero header is present)
+            if (!latest.fullBleed) {
+              hCtx.textAlign = "left";
+              hCtx.fillStyle = latest.isLight ? "#0f172a" : "#eef2f7";
+              hCtx.font = "600 12px 'Plus Jakarta Sans', system-ui, sans-serif";
+              const gpsTag = builtCircuit.usesRealGps ? "FIA GPS Track Geometry" : "Circuit Model";
+              hCtx.fillText(
+                `${builtCircuit.name}  |  ${builtCircuit.lengthKm}  |  ${gpsTag}`,
+                14,
+                20,
+              );
+            }
 
             // Bottom-left color legend matching current mode
             hCtx.font = "500 11px 'JetBrains Mono', ui-monospace, monospace";
@@ -1144,6 +1175,7 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
           scheduleNextFrame();
         };
         forceRenderFn = activeRebuild;
+        syncLatest();
         renderFrame(performance.now());
 
         activeDestroy = () => {
@@ -1158,6 +1190,10 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
           disposeGroup(gridGroup);
           chevronGeo.dispose();
           haloGeo.dispose();
+          pulseRingGeo.dispose();
+          pulseRingMat.dispose();
+          glowFloorGeo.dispose();
+          glowFloorMat.dispose();
           cursorPillarGeo.dispose();
           cursorPillarMat.dispose();
           ghostMat.dispose();

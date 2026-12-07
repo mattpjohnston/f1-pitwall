@@ -38,7 +38,7 @@ const SHOT_DIR =
   "/Users/matt/.gemini/antigravity-cli/brain/349af5bd-b927-4f7e-b449-619d34b268f0";
 mkdirSync(SHOT_DIR, { recursive: true });
 
-const PORT = 4319;
+const PORT = 4321;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 const server = spawn(
@@ -84,7 +84,7 @@ try {
     if (msg.type() === "error") errors.push(`CONSOLE_ERROR: ${msg.text()}`);
   });
 
-  // 1. Race Strategy (default dark Pit Wall + 3D CAD Circuit + Sim20 + Nash Duel)
+  // 1. `/` Full-Viewport Live Pit Wall Hero + Floating HUD
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-stage-ready="true"]', { timeout: 15000 });
   await page.waitForSelector("#nash-run-btn", { timeout: 10000 });
@@ -94,69 +94,63 @@ try {
       document.body.innerText.toUpperCase().includes("STACKELBERG"),
     { timeout: 15000 },
   );
-  await checkNoTechLeaks("Race Strategy");
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-01-race-strategy.png") });
+  await checkNoTechLeaks("Route / Pit Wall");
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-01-pitwall-hero.png") });
 
-  // Scroll to Nash Payoff Matrix & WASM sandbox
+  // Scroll to below-the-fold Strategy Desk & Nash Payoff Matrix
   await page.locator("#nash-run-btn").scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-02-nash-solver.png") });
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-02-strategy-desk.png") });
 
-  // 2. Qualifying Wall (3D traffic bubbles + clean-air heatmap + track evolution + cutoffs)
-  await page.locator("#tab-qualifying").click();
-  await page.waitForFunction(() => document.body.innerText.includes("Clean-Air Garage Release Window"), {
-    timeout: 10000,
-  });
-  await checkNoTechLeaks("Qualifying Wall");
-  await page.waitForTimeout(700);
-  await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-03-qualifying.png") });
+  // Open slide-over Strategy Engineer Copilot drawer and execute query
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator("#open-copilot-btn").click();
+  await page.waitForSelector("#copilot-submit", { timeout: 10000 });
+  await page.locator("#copilot-submit").click();
+  await page.waitForSelector("#copilot-response", { timeout: 10000 });
+  await checkNoTechLeaks("Copilot Drawer");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-03-copilot-drawer.png") });
+  await page.locator("#close-copilot-btn").click();
 
-  // 3. 20Hz Telemetry (3D mini-sector rails + Speed/Throttle/Brake/dt + Corners)
-  await page.locator("#tab-telemetry").click();
+  // 2. `/qualifying` Saturday Qualifying & 20Hz Telemetry Studio
+  await page.locator("#nav-qualifying").click();
   await page.waitForFunction(
     () => document.body.innerText.includes("20Hz car telemetry and corner braking diagnostics"),
     { timeout: 10000 },
   );
-  await checkNoTechLeaks("20Hz Telemetry");
-  await page.waitForTimeout(700);
-  await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-04-telemetry.png") });
+  await checkNoTechLeaks("Route /qualifying");
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-04-qualifying-20hz.png") });
 
-  // 4. Model Lab (86 GP) — verify promoted & rejected gates render cleanly
-  await page.locator("#tab-models").click();
-  await page.waitForFunction(
-    () =>
-      document.body.innerText.includes("CLIFF-GBDT") &&
-      document.body.innerText.includes("CQR") &&
-      document.body.innerText.includes("NEGATIVE_REJECTED"),
-    { timeout: 10000 },
-  );
-  await checkNoTechLeaks("Model Lab");
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-05-model-lab.png") });
-
-  // 5. Live & Copilot — execute a tool-calling query and verify receipt renders
-  await page.locator("#tab-copilot").click();
-  await page.waitForSelector("#copilot-submit", { timeout: 10000 });
-  await page.locator("#copilot-submit").click();
-  await page.waitForSelector("#copilot-response", { timeout: 10000 });
-  await checkNoTechLeaks("Live & Copilot");
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-06-live-copilot.png") });
-
-  // 6. First-Principles DS/ML Companion — verify interactive labs across modules
-  await page.locator("#tab-companion").click();
+  // 3. `/learn` First-Principles Field Guide (Editorial Essay + Sticky Interactive Lab)
+  await page.locator("#nav-learn").click();
   await page.waitForSelector("#lab1-toggle-fuel", { timeout: 10000 });
-  await checkNoTechLeaks("Companion Module 01");
-  await page.locator("#lab1-toggle-fuel").click();
+  await checkNoTechLeaks("Route /learn Ch01");
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-05-learn-ch01.png") });
+
   await page.locator("#companion-topic-game-theory-crn").click();
   await page.waitForFunction(
     () => document.body.innerText.toUpperCase().includes("STACKELBERG SEQUENTIAL CALL"),
     { timeout: 10000 },
   );
-  await checkNoTechLeaks("Companion Module 05");
+  await checkNoTechLeaks("Route /learn Ch05");
   await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-07-companion-lab.png") });
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-06-learn-ch05.png") });
+
+  // 4. `/benchmarks` 86-GP Scientific Scorecard
+  await page.locator("#nav-benchmarks").click();
+  await page.waitForFunction(
+    () =>
+      document.body.innerText.includes("CLIFF-GBDT") &&
+      document.body.innerText.includes("NEGATIVE_REJECTED"),
+    { timeout: 10000 },
+  );
+  await checkNoTechLeaks("Route /benchmarks");
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-07-benchmarks.png") });
 
   await browser.close();
 

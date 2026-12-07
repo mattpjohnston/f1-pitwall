@@ -1,36 +1,33 @@
 import * as stylex from "@stylexjs/stylex";
+import { Link } from "@tanstack/solid-router";
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { compoundColor, compoundLetter, formatTimingGap } from "../lib/format";
 import {
-  fetchCaseStudyBundle,
-  fetchManifestBundle,
-  fetchQualifyingBundle,
-  probeLiveReplayServer,
-} from "../lib/raceBundles";
-import { isLightTheme, toggleTheme } from "../lib/theme";
+  caseBundle,
+  ensurePitWallData,
+  liveRaceCount,
+  loadCaseSlug,
+  manifest,
+  qualiBundle,
+  selectedCaseSlug,
+  selectedQualiSlug,
+  storeError,
+} from "../lib/pitwallStore";
+import { isLightTheme } from "../lib/theme";
 import { lightTheme, tokens } from "../styles/tokens.stylex";
-import type {
-  BenchmarkManifestBundle,
-  CameraMode,
-  CaseStudyAuditBundle,
-  DryCompound,
-  QualifyingIntelligenceBundle,
-} from "../types";
-import { FirstPrinciplesCompanion, type CompanionTopicId } from "./FirstPrinciplesCompanion";
+import type { CameraMode, DryCompound } from "../types";
+import { AppShellNav } from "./AppShellNav";
 import { LiveCopilotPanel } from "./LiveCopilotPanel";
 import { LiveWasmSandbox } from "./LiveWasmSandbox";
 import { NashDuelPanel } from "./NashDuelPanel";
-import { PitWallTopBar, type PitWallMode } from "./PitWallTopBar";
-import { QualifyingPanel } from "./QualifyingPanel";
 import { ScoredPaceChart } from "./ScoredPaceChart";
-import { TelemetryPanel } from "./TelemetryPanel";
 import { TrackWebGPUStage } from "./TrackWebGPUStage";
 
 const FALLBACK_CASES = [
-  { slug: "2025_sakhir", label: "2025 Sakhir GP" },
-  { slug: "2025_silverstone", label: "2025 Silverstone GP" },
-  { slug: "2026_madring", label: "2026 Madring GP" },
-  { slug: "2026_mexico_city", label: "2026 Mexico City GP" },
+  { slug: "2025_sakhir", label: "2025 Sakhir" },
+  { slug: "2025_silverstone", label: "2025 Silverstone" },
+  { slug: "2026_madring", label: "2026 Madring" },
+  { slug: "2026_mexico_city", label: "2026 Mexico City" },
 ] as const;
 
 const s = stylex.create({
@@ -39,305 +36,401 @@ const s = stylex.create({
     backgroundColor: tokens.bgCanvas,
     color: tokens.textPrimary,
   },
-  main: {
-    maxWidth: "1480px",
-    margin: "0 auto",
-    padding: "16px 20px 72px",
+  // Full-viewport Pit-Wall Stage Hero with overlaid Mission Control HUD
+  heroStage: {
+    position: "relative",
+    width: "100%",
+    height: "92dvh",
+    minHeight: "640px",
+    overflow: "hidden",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: tokens.borderSubtle,
+  },
+  heroHeaderHud: {
+    position: "absolute",
+    top: "78px",
+    left: "24px",
+    zIndex: 10,
     display: "flex",
     flexDirection: "column",
-    gap: "16px",
+    gap: "8px",
+    pointerEvents: "none",
     "@media (max-width: 720px)": {
-      padding: "12px 12px 56px",
+      top: "68px",
+      left: "12px",
     },
   },
-  raceSelect: {
-    padding: "5px 10px",
-    borderRadius: "6px",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: tokens.borderStrong,
-    backgroundColor: tokens.bgSurface,
+  heroTitle: {
+    margin: 0,
+    fontFamily: "var(--font-display)",
+    fontSize: "clamp(1.7rem, 3vw, 2.55rem)",
+    fontWeight: 700,
+    letterSpacing: "-0.035em",
+    lineHeight: 1.02,
     color: tokens.textPrimary,
-    fontFamily: "var(--font-mono)",
-    fontSize: "12px",
   },
-  stageCard: {
-    padding: "12px",
-    borderRadius: "10px",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: tokens.borderSubtle,
-    backgroundColor: tokens.bgSurface,
-    display: "flex",
-    flexDirection: "column",
-    gap: "10px",
-  },
-  toolbar: {
-    display: "grid",
-    gridTemplateColumns: "auto 1fr auto",
-    alignItems: "center",
-    gap: "12px",
-    "@media (max-width: 860px)": {
-      gridTemplateColumns: "1fr",
-    },
-  },
-  ctrlGroup: {
+  heroSubRow: {
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
-    gap: "6px",
+    gap: "8px",
+    pointerEvents: "auto",
   },
-  btn: {
-    padding: "5px 10px",
-    borderRadius: "6px",
+  raceSelect: {
+    padding: "5px 11px",
+    borderRadius: "999px",
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: tokens.borderStrong,
-    backgroundColor: tokens.bgPanel,
+    backgroundColor: "rgba(11, 12, 16, 0.82)",
+    backdropFilter: "blur(14px)",
     color: tokens.textPrimary,
     fontFamily: "var(--font-mono)",
-    fontSize: "11.5px",
+    fontSize: "12px",
     fontWeight: 600,
     cursor: "pointer",
   },
-  btnActive: {
-    borderColor: tokens.accentBlue,
-    backgroundColor: tokens.wallSimBg,
-    color: tokens.accentBlue,
+  raceSelectLight: {
+    backgroundColor: "rgba(255, 255, 255, 0.9)",
   },
-  scrubberWrap: {
-    display: "flex",
-    alignItems: "center",
-    gap: "10px",
-  },
-  scrubber: {
-    flex: 1,
-    accentColor: "#60a5fa",
-  },
-  monoBadge: {
-    padding: "3px 8px",
-    borderRadius: "4px",
+  statusChip: {
+    padding: "4px 10px",
+    borderRadius: "999px",
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: tokens.borderSubtle,
-    backgroundColor: tokens.bgPanel,
+    backgroundColor: "rgba(11, 12, 16, 0.72)",
+    backdropFilter: "blur(12px)",
     fontFamily: "var(--font-mono)",
-    fontSize: "11.5px",
-    fontWeight: 600,
-    color: tokens.textPrimary,
-    fontVariantNumeric: "tabular-nums",
-  },
-  raceGrid: {
-    display: "grid",
-    gridTemplateColumns: "1.15fr 1fr",
-    gap: "16px",
-    "@media (max-width: 1080px)": {
-      gridTemplateColumns: "1fr",
-    },
-  },
-  card: {
-    padding: "16px",
-    borderRadius: "10px",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: tokens.borderSubtle,
-    backgroundColor: tokens.bgSurface,
-    display: "flex",
-    flexDirection: "column",
-    gap: "12px",
-  },
-  cardHead: {
-    display: "flex",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    alignItems: "baseline",
-    gap: "8px",
-  },
-  cardTitle: {
-    margin: 0,
-    fontFamily: "var(--font-display)",
-    fontSize: "20px",
-    fontWeight: 700,
-    color: tokens.textPrimary,
-  },
-  cardSub: {
-    margin: 0,
-    fontSize: "12px",
+    fontSize: "11px",
     color: tokens.textMuted,
   },
-  tableWrap: {
-    overflowX: "auto",
-    maxHeight: "480px",
-    overflowY: "auto",
+  statusChipLight: {
+    backgroundColor: "rgba(255, 255, 255, 0.85)",
   },
-  table: {
-    width: "100%",
-    borderCollapse: "collapse",
-    fontFamily: "var(--font-mono)",
-    fontSize: "12px",
+  // Left Floating Broadcast Timing Tower
+  towerOverlay: {
+    position: "absolute",
+    top: "172px",
+    left: "24px",
+    bottom: "96px",
+    width: "272px",
+    zIndex: 10,
+    borderRadius: "12px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: tokens.borderSubtle,
+    backgroundColor: "rgba(8, 9, 13, 0.78)",
+    backdropFilter: "blur(18px)",
+    display: "flex",
+    flexDirection: "column",
+    overflow: "hidden",
+    "@media (max-width: 1024px)": {
+      display: "none",
+    },
   },
-  th: {
-    position: "sticky",
-    top: 0,
-    backgroundColor: tokens.bgPanel,
-    padding: "7px 8px",
+  glassLight: {
+    backgroundColor: "rgba(255, 255, 255, 0.86)",
+  },
+  towerHead: {
+    padding: "10px 14px",
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
     borderBottomColor: tokens.borderSubtle,
-    textAlign: "left",
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    fontFamily: "var(--font-mono)",
     fontSize: "10.5px",
     color: tokens.textMuted,
   },
-  td: {
-    padding: "6px 8px",
-    borderBottomWidth: "1px",
-    borderBottomStyle: "solid",
-    borderBottomColor: tokens.borderSubtle,
-    fontVariantNumeric: "tabular-nums",
+  towerList: {
+    flex: 1,
+    overflowY: "auto",
+    padding: "6px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "2px",
   },
-  targetRow: {
-    backgroundColor: tokens.wallSimBg,
+  towerRow: {
+    display: "grid",
+    gridTemplateColumns: "24px 36px 22px 1fr auto",
+    alignItems: "center",
+    gap: "6px",
+    padding: "5px 8px",
+    borderRadius: "6px",
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: tokens.textPrimary,
+    fontFamily: "var(--font-mono)",
+    fontSize: "11.5px",
+    cursor: "pointer",
+    textAlign: "left",
+  },
+  towerRowTarget: {
+    backgroundColor: "rgba(255, 77, 0, 0.16)",
+    outlineWidth: "1px",
+    outlineStyle: "solid",
+    outlineColor: tokens.accentPapaya,
   },
   compDot: {
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
-    width: "19px",
-    height: "19px",
+    width: "17px",
+    height: "17px",
     borderRadius: "999px",
-    fontSize: "10px",
+    fontSize: "9.5px",
     fontWeight: 800,
-    color: "#0b1120",
+    color: "#050507",
   },
-  gateGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))",
-    gap: "12px",
-  },
-  gateCard: {
-    padding: "14px",
-    borderRadius: "8px",
+  // Right Floating Target Driver Telemetry Card
+  rightHud: {
+    position: "absolute",
+    top: "86px",
+    right: "24px",
+    width: "276px",
+    zIndex: 10,
+    borderRadius: "12px",
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: tokens.borderSubtle,
-    backgroundColor: tokens.bgPanel,
+    backgroundColor: "rgba(8, 9, 13, 0.78)",
+    backdropFilter: "blur(18px)",
+    padding: "14px 16px",
     display: "flex",
     flexDirection: "column",
-    gap: "6px",
+    gap: "12px",
+    "@media (max-width: 1120px)": {
+      display: "none",
+    },
   },
-  verdictPass: {
-    alignSelf: "flex-start",
-    padding: "2px 7px",
-    borderRadius: "4px",
-    backgroundColor: "rgba(52, 211, 153, 0.16)",
+  hudDriverTitle: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+  },
+  hudBigStat: {
+    fontFamily: "var(--font-display)",
+    fontSize: "26px",
+    fontWeight: 700,
+    letterSpacing: "-0.03em",
+    color: tokens.textPrimary,
+    lineHeight: 1.05,
+  },
+  hudMetaGrid: {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    gap: "10px",
+    paddingTop: "10px",
+    borderTopWidth: "1px",
+    borderTopStyle: "solid",
+    borderTopColor: tokens.borderSubtle,
+  },
+  hudLabel: {
+    fontSize: "11px",
+    color: tokens.textMuted,
+  },
+  hudVal: {
+    marginTop: "2px",
+    fontFamily: "var(--font-mono)",
+    fontSize: "13px",
+    fontWeight: 600,
+    color: tokens.textPrimary,
+    fontVariantNumeric: "tabular-nums",
+  },
+  papayaBtn: {
+    width: "100%",
+    padding: "9px 14px",
+    borderRadius: "8px",
+    borderWidth: 0,
+    backgroundColor: tokens.accentPapaya,
+    color: "#ffffff",
+    fontFamily: "var(--font-sans)",
+    fontSize: "13px",
+    fontWeight: 600,
+    cursor: "pointer",
+  },
+  ghostBtn: {
+    padding: "7px 12px",
+    borderRadius: "8px",
     borderWidth: "1px",
     borderStyle: "solid",
-    borderColor: "#34d399",
-    color: "#34d399",
-    fontFamily: "var(--font-mono)",
-    fontSize: "10.5px",
-    fontWeight: 700,
+    borderColor: tokens.borderStrong,
+    backgroundColor: "transparent",
+    color: tokens.textPrimary,
+    fontSize: "12px",
+    fontWeight: 600,
+    cursor: "pointer",
+    textDecoration: "none",
+    textAlign: "center",
   },
-  verdictReject: {
-    alignSelf: "flex-start",
-    padding: "2px 7px",
-    borderRadius: "4px",
-    backgroundColor: "rgba(248, 113, 113, 0.16)",
+  // Bottom Floating Transport & Camera Control Bar
+  bottomDock: {
+    position: "absolute",
+    left: "50%",
+    bottom: "22px",
+    transform: "translateX(-50%)",
+    zIndex: 10,
+    width: "min(860px, calc(100% - 32px))",
+    padding: "10px 16px",
+    borderRadius: "999px",
     borderWidth: "1px",
     borderStyle: "solid",
-    borderColor: "#f87171",
-    color: "#f87171",
-    fontFamily: "var(--font-mono)",
-    fontSize: "10.5px",
-    fontWeight: 700,
+    borderColor: tokens.borderSubtle,
+    backgroundColor: "rgba(8, 9, 13, 0.84)",
+    backdropFilter: "blur(18px)",
+    display: "grid",
+    gridTemplateColumns: "auto 1fr auto",
+    alignItems: "center",
+    gap: "14px",
+    "@media (max-width: 780px)": {
+      borderRadius: "14px",
+      gridTemplateColumns: "1fr",
+      gap: "8px",
+    },
   },
-  verdictCond: {
-    alignSelf: "flex-start",
-    padding: "2px 7px",
-    borderRadius: "4px",
-    backgroundColor: "rgba(251, 191, 36, 0.16)",
+  dockGroup: {
+    display: "flex",
+    alignItems: "center",
+    gap: "4px",
+  },
+  camBtn: {
+    padding: "5px 11px",
+    borderRadius: "999px",
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: tokens.textMuted,
+    fontFamily: "var(--font-mono)",
+    fontSize: "11.5px",
+    fontWeight: 600,
+    cursor: "pointer",
+  },
+  camBtnActive: {
+    backgroundColor: tokens.textPrimary,
+    color: tokens.bgCanvas,
+  },
+  scrubberRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+  },
+  // Below-the-fold Editorial Strategy Desk (Hairline bands, not SaaS card soup)
+  deskWrap: {
+    maxWidth: "1360px",
+    margin: "0 auto",
+    padding: "56px 28px 96px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "64px",
+    "@media (max-width: 720px)": {
+      padding: "36px 14px 72px",
+      gap: "44px",
+    },
+  },
+  bandHead: {
+    display: "grid",
+    gridTemplateColumns: "1fr auto",
+    alignItems: "end",
+    gap: "24px",
+    paddingBottom: "20px",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: tokens.borderSubtle,
+    "@media (max-width: 820px)": {
+      gridTemplateColumns: "1fr",
+    },
+  },
+  bandTitle: {
+    margin: 0,
+    fontFamily: "var(--font-display)",
+    fontSize: "clamp(1.65rem, 2.8vw, 2.35rem)",
+    fontWeight: 700,
+    letterSpacing: "-0.03em",
+    lineHeight: 1.08,
+    color: tokens.textPrimary,
+  },
+  bandLead: {
+    margin: "10px 0 0",
+    fontSize: "15.5px",
+    lineHeight: 1.65,
+    color: tokens.textMuted,
+    maxWidth: "66ch",
+  },
+  editorialLink: {
+    padding: "9px 16px",
+    borderRadius: "999px",
     borderWidth: "1px",
     borderStyle: "solid",
-    borderColor: "#fbbf24",
-    color: "#fbbf24",
-    fontFamily: "var(--font-mono)",
-    fontSize: "10.5px",
-    fontWeight: 700,
+    borderColor: tokens.borderStrong,
+    color: tokens.textPrimary,
+    fontSize: "13px",
+    fontWeight: 600,
+    textDecoration: "none",
+    whiteSpace: "nowrap",
+  },
+  // Slide-over Copilot & Live Stream Drawer
+  drawerBackdrop: {
+    position: "fixed",
+    inset: 0,
+    zIndex: 60,
+    backgroundColor: "rgba(0, 0, 0, 0.56)",
+    backdropFilter: "blur(6px)",
+    display: "flex",
+    justifyContent: "flex-end",
+  },
+  drawerSheet: {
+    width: "min(760px, 100vw)",
+    height: "100%",
+    overflowY: "auto",
+    backgroundColor: tokens.bgCanvas,
+    borderLeftWidth: "1px",
+    borderLeftStyle: "solid",
+    borderLeftColor: tokens.borderSubtle,
+    padding: "24px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "18px",
+  },
+  drawerTop: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingBottom: "14px",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: tokens.borderSubtle,
   },
 });
 
 export function PitWallWorkspace() {
-  const [activeMode, setActiveMode] = createSignal<PitWallMode>("race");
-  const [companionTopic, setCompanionTopic] = createSignal<CompanionTopicId>("signal-causality");
-  const [selectedSlug, setSelectedSlug] = createSignal("2025_sakhir");
-  const [qualiSlug, setQualiSlug] = createSignal("2025_sakhir");
-  const [manifest, setManifest] = createSignal<BenchmarkManifestBundle | null>(null);
-  const [bundle, setBundle] = createSignal<CaseStudyAuditBundle | null>(null);
-  const [qualiBundle, setQualiBundle] = createSignal<QualifyingIntelligenceBundle | null>(null);
-  const [liveRaceCount, setLiveRaceCount] = createSignal<number | null>(null);
-  const [loadError, setLoadError] = createSignal<string | null>(null);
-
   const [lapNumber, setLapNumber] = createSignal(11);
   const [camMode, setCamMode] = createSignal<CameraMode>("3d");
-  const [autoOrbit, setAutoOrbit] = createSignal(false);
+  const [autoOrbit, setAutoOrbit] = createSignal(true);
   const [rejoinPitLap, setRejoinPitLap] = createSignal<number | null>(null);
   const [rejoinDelayS, setRejoinDelayS] = createSignal(0);
-  const [telemetryCursorNorm, setTelemetryCursorNorm] = createSignal<number | null>(null);
+  const [focusedDriver, setFocusedDriver] = createSignal<number | null>(null);
+  const [copilotOpen, setCopilotOpen] = createSignal(false);
 
   onSettled(() => {
-    void (async () => {
-      try {
-        const [m, liveN, qb] = await Promise.all([
-          fetchManifestBundle(),
-          probeLiveReplayServer(),
-          fetchQualifyingBundle("2025_sakhir").catch(() => null),
-        ]);
-        setManifest(m);
-        setLiveRaceCount(liveN);
-        if (qb) setQualiBundle(qb);
-      } catch (err) {
-        setLoadError(err instanceof Error ? err.message : String(err));
-      }
-    })();
+    void ensurePitWallData();
   });
 
   createEffect(
-    () => [selectedSlug(), manifest()] as const,
-    ([slug, m]) => {
-      void (async () => {
-        try {
-          const b = await fetchCaseStudyBundle(slug, m);
-          setBundle(b);
-          setLapNumber(b.decision_lap);
-          setRejoinPitLap(b.regret_curve.best_pit_lap ?? b.actual_pit_lap);
-          setRejoinDelayS(0);
-          setLoadError(null);
-          if (slug === "2025_sakhir" || slug === "2025_silverstone") {
-            setQualiSlug(slug);
-          }
-        } catch (err) {
-          setLoadError(err instanceof Error ? err.message : String(err));
-        }
-      })();
-    },
-  );
-
-  createEffect(
-    () => qualiSlug(),
-    (qSlug) => {
-      void (async () => {
-        try {
-          const qb = await fetchQualifyingBundle(qSlug);
-          setQualiBundle(qb);
-        } catch {
-          // Non-fatal if static preview misses one qualifying bundle
-        }
-      })();
+    () => caseBundle()?.slug,
+    () => {
+      const b = caseBundle();
+      if (!b) return;
+      setLapNumber(b.decision_lap);
+      setFocusedDriver(b.target_driver_number);
+      setRejoinPitLap(b.regret_curve.best_pit_lap ?? b.actual_pit_lap);
+      setRejoinDelayS(0);
     },
   );
 
   const currentFrame = createMemo(() => {
-    const b = bundle();
+    const b = caseBundle();
     if (!b || b.lap_timeline.length === 0) return null;
     const target = lapNumber();
     return (
@@ -347,21 +440,18 @@ export function PitWallWorkspace() {
     );
   });
 
-  const stageSlug = createMemo(() => {
-    const m = activeMode();
-    if (m === "qualifying" || m === "telemetry") return qualiSlug();
-    return selectedSlug();
-  });
+  const activeDriverNum = createMemo(
+    () => focusedDriver() ?? caseBundle()?.target_driver_number ?? 81,
+  );
 
-  const stageOverlayMode = createMemo<"race" | "qualifying" | "telemetry">(() => {
-    const m = activeMode();
-    if (m === "qualifying") return "qualifying";
-    if (m === "telemetry") return "telemetry";
-    return "race";
+  const activeCarFrame = createMemo(() => {
+    const fr = currentFrame();
+    if (!fr) return null;
+    return fr.cars.find((c) => c.driver_number === activeDriverNum()) ?? fr.cars[0] ?? null;
   });
 
   const candidateLaps = createMemo(() => {
-    const b = bundle();
+    const b = caseBundle();
     if (!b) return [13, 15, 17, 19];
     const opts = b.regret_curve.options
       .map((o) => o.candidate_pit_lap)
@@ -370,9 +460,8 @@ export function PitWallWorkspace() {
   });
 
   const defaultCompound = createMemo<DryCompound>(() => {
-    const b = bundle();
-    const first = b?.regret_curve.options.find((o) => o.next_compound !== null)?.next_compound;
-    return first ?? "HARD";
+    const b = caseBundle();
+    return b?.regret_curve.options.find((o) => o.next_compound !== null)?.next_compound ?? "HARD";
   });
 
   const caseChoices = createMemo(() => {
@@ -381,277 +470,299 @@ export function PitWallWorkspace() {
     return m.case_studies.map((c) => ({ slug: c.slug, label: `${c.year} ${c.circuit}` }));
   });
 
-  const openCompanion = (topic: CompanionTopicId) => {
-    setCompanionTopic(topic);
-    setActiveMode("companion");
-  };
-
   return (
     <div {...stylex.attrs(s.page, isLightTheme() && lightTheme)}>
-      <PitWallTopBar
-        activeMode={activeMode()}
-        onSelectMode={(mode) => setActiveMode(mode)}
-        isLightTheme={isLightTheme()}
-        onToggleTheme={() => toggleTheme()}
-        liveRaceCount={liveRaceCount()}
-        extraControls={
-          <select
-            id="case-select"
-            aria-label="Select Grand Prix"
-            value={selectedSlug()}
-            {...stylex.attrs(s.raceSelect)}
-            onChange={(e) => setSelectedSlug(e.currentTarget.value)}
+      <AppShellNav
+        activeRoute="pitwall"
+        floating
+        rightSlot={
+          <button
+            id="open-copilot-btn"
+            type="button"
+            {...stylex.attrs(s.ghostBtn)}
+            onClick={() => setCopilotOpen(true)}
           >
-            <For each={caseChoices()}>{(c) => <option value={c.slug}>{c.label}</option>}</For>
-          </select>
+            Strategy Copilot
+          </button>
         }
       />
 
-      <main {...stylex.attrs(s.main)}>
-        <Show when={loadError()}>
-          <div style={{ color: "#f87171", "font-family": "var(--font-mono)", "font-size": "12px" }}>
-            {loadError()}
+      {/* Full-Viewport Interactive 3D Pit-Wall Hero */}
+      <section {...stylex.attrs(s.heroStage)} aria-label="Live 3D Pit Wall Stage">
+        <TrackWebGPUStage
+          trackSlug={selectedCaseSlug()}
+          frame={currentFrame()}
+          targetDriverNumber={activeDriverNum()}
+          camMode={camMode()}
+          autoOrbit={autoOrbit()}
+          rejoinPitLap={rejoinPitLap()}
+          rejoinDelayS={rejoinDelayS()}
+          isLightTheme={isLightTheme()}
+          fullBleed
+          overlayMode="race"
+          gpsSpline={
+            selectedCaseSlug() === qualiBundle()?.slug ? qualiBundle()?.gps_spline : undefined
+          }
+          onModeChange={(m) => setCamMode(m)}
+        />
+
+        {/* Top-Left Architectural Grand Prix Header */}
+        <div {...stylex.attrs(s.heroHeaderHud)}>
+          <h1 {...stylex.attrs(s.heroTitle)}>
+            {caseBundle()
+              ? `${caseBundle()!.year} ${caseBundle()!.circuit} Grand Prix`
+              : "APEX Pit Wall"}
+          </h1>
+          <div {...stylex.attrs(s.heroSubRow)}>
+            <select
+              id="case-select"
+              aria-label="Select Grand Prix"
+              value={selectedCaseSlug()}
+              {...stylex.attrs(s.raceSelect, isLightTheme() && s.raceSelectLight)}
+              onChange={(e) => void loadCaseSlug(e.currentTarget.value)}
+            >
+              <For each={caseChoices()}>{(c) => <option value={c.slug}>{c.label}</option>}</For>
+            </select>
+            <Show when={currentFrame()}>
+              {(fr) => (
+                <>
+                  <span {...stylex.attrs(s.statusChip, isLightTheme() && s.statusChipLight)}>
+                    {fr().track_status} · {fr().track_temp.toFixed(1)}°C
+                  </span>
+                  <span {...stylex.attrs(s.statusChip, isLightTheme() && s.statusChipLight)}>
+                    5-Lap SC Risk{" "}
+                    {fr().sc_hazard_next5 !== null
+                      ? `${(fr().sc_hazard_next5! * 100).toFixed(1)}%`
+                      : "—"}
+                  </span>
+                </>
+              )}
+            </Show>
+          </div>
+        </div>
+
+        {/* Left Floating Broadcast Timing Tower */}
+        <aside
+          {...stylex.attrs(s.towerOverlay, isLightTheme() && s.glassLight)}
+          aria-label="Live Timing Tower"
+        >
+          <div {...stylex.attrs(s.towerHead)}>
+            <span>LIVE TIMING · LAP {lapNumber()}</span>
+            <span>PIT %</span>
+          </div>
+          <div {...stylex.attrs(s.towerList)}>
+            <For each={currentFrame()?.cars ?? []}>
+              {(car, idx) => {
+                const isSel = car.driver_number === activeDriverNum();
+                const allCars = currentFrame()?.cars ?? [];
+                return (
+                  <button
+                    type="button"
+                    {...stylex.attrs(s.towerRow, isSel && s.towerRowTarget)}
+                    onClick={() => setFocusedDriver(car.driver_number)}
+                  >
+                    <span style={{ color: "#8a909e" }}>P{car.live_position}</span>
+                    <strong>{car.driver_code}</strong>
+                    <span
+                      {...stylex.attrs(s.compDot)}
+                      style={{ "background-color": compoundColor(car.compound) }}
+                    >
+                      {compoundLetter(car.compound)}
+                    </span>
+                    <span style={{ color: "#9298a6", "font-size": "11px" }}>
+                      {formatTimingGap(car, idx(), allCars, "leader")}
+                    </span>
+                    <span style={{ color: isSel ? "#ff4d00" : "#9298a6", "font-size": "11px" }}>
+                      {car.pit_next_lap_prob !== null
+                        ? `${(car.pit_next_lap_prob * 100).toFixed(0)}%`
+                        : "—"}
+                    </span>
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+        </aside>
+
+        {/* Right Floating Target Driver Strategy HUD */}
+        <Show when={activeCarFrame()}>
+          {(car) => (
+            <aside
+              {...stylex.attrs(s.rightHud, isLightTheme() && s.glassLight)}
+              aria-label="Target Driver Telemetry"
+            >
+              <div {...stylex.attrs(s.hudDriverTitle)}>
+                <span
+                  style={{
+                    "font-family": "var(--font-mono)",
+                    "font-size": "11px",
+                    color: "#ff4d00",
+                  }}
+                >
+                  CAR #{car().driver_number} · {car().team_name}
+                </span>
+                <span
+                  style={{
+                    "font-family": "var(--font-mono)",
+                    "font-size": "11px",
+                    color: "#9298a6",
+                  }}
+                >
+                  vP{car().pit_corrected_position}
+                </span>
+              </div>
+              <div {...stylex.attrs(s.hudBigStat)}>
+                {car().driver_code} · P{car().live_position}
+              </div>
+              <div {...stylex.attrs(s.hudMetaGrid)}>
+                <div>
+                  <div {...stylex.attrs(s.hudLabel)}>Tyre wear (Kalman)</div>
+                  <div {...stylex.attrs(s.hudVal)}>
+                    {car().deg_slope_mean !== null
+                      ? `${car().deg_slope_mean! >= 0 ? "+" : ""}${car().deg_slope_mean!.toFixed(3)} s/L`
+                      : "—"}
+                  </div>
+                </div>
+                <div>
+                  <div {...stylex.attrs(s.hudLabel)}>5-lap forecast</div>
+                  <div {...stylex.attrs(s.hudVal)}>
+                    {car().pred_lap_h5_s !== null
+                      ? `${car().pred_lap_h5_s!.toFixed(2)}±${(car().pred_lap_h5_hw80_s ?? 0).toFixed(1)}s`
+                      : "—"}
+                  </div>
+                </div>
+                <div>
+                  <div {...stylex.attrs(s.hudLabel)}>Tyre age</div>
+                  <div {...stylex.attrs(s.hudVal)}>
+                    {car().compound} · {car().tyre_age}L
+                  </div>
+                </div>
+                <div>
+                  <div {...stylex.attrs(s.hudLabel)}>Next-lap pit odds</div>
+                  <div {...stylex.attrs(s.hudVal)}>
+                    {car().pit_next_lap_prob !== null
+                      ? `${(car().pit_next_lap_prob! * 100).toFixed(1)}%`
+                      : "—"}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                {...stylex.attrs(s.papayaBtn)}
+                onClick={() => setCopilotOpen(true)}
+              >
+                Ask Strategy Engineer
+              </button>
+              <a href="#strategy-desk" {...stylex.attrs(s.ghostBtn)}>
+                Open Pit-Window &amp; Nash Solver ↓
+              </a>
+            </aside>
+          )}
+        </Show>
+
+        {/* Bottom Floating Transport & Camera Control Pill */}
+        <div {...stylex.attrs(s.bottomDock, isLightTheme() && s.glassLight)}>
+          <div {...stylex.attrs(s.dockGroup)}>
+            <button
+              type="button"
+              {...stylex.attrs(s.camBtn, camMode() === "3d" && s.camBtnActive)}
+              onClick={() => setCamMode("3d")}
+            >
+              3D CAD
+            </button>
+            <button
+              type="button"
+              {...stylex.attrs(s.camBtn, camMode() === "chase" && s.camBtnActive)}
+              onClick={() => setCamMode("chase")}
+            >
+              Chase
+            </button>
+            <button
+              type="button"
+              {...stylex.attrs(s.camBtn, camMode() === "top" && s.camBtnActive)}
+              onClick={() => setCamMode("top")}
+            >
+              Map
+            </button>
+            <button
+              type="button"
+              {...stylex.attrs(s.camBtn, autoOrbit() && s.camBtnActive)}
+              onClick={() => setAutoOrbit((v) => !v)}
+            >
+              Orbit
+            </button>
+          </div>
+
+          <Show when={caseBundle()}>
+            {(b) => (
+              <div {...stylex.attrs(s.scrubberRow)}>
+                <span
+                  class="mono"
+                  style={{ "font-size": "12px", "font-weight": "700", "white-space": "nowrap" }}
+                >
+                  LAP {lapNumber()} / {b().total_laps}
+                </span>
+                <input
+                  id="lap-scrubber"
+                  type="range"
+                  min="1"
+                  max={String(b().total_laps)}
+                  value={String(lapNumber())}
+                  aria-label="Race lap scrubber"
+                  onInput={(e) => setLapNumber(Number(e.currentTarget.value))}
+                />
+              </div>
+            )}
+          </Show>
+
+          <Show when={caseBundle()}>
+            {(b) => (
+              <button
+                type="button"
+                {...stylex.attrs(s.camBtn)}
+                onClick={() => setLapNumber(b().decision_lap)}
+              >
+                Decision L{b().decision_lap}
+              </button>
+            )}
+          </Show>
+        </div>
+      </section>
+
+      {/* Below-the-Fold Editorial Strategy Desk */}
+      <main id="strategy-desk" {...stylex.attrs(s.deskWrap)}>
+        <Show when={storeError()}>
+          <div style={{ color: "#ff2e4c", "font-family": "var(--font-mono)", "font-size": "13px" }}>
+            {storeError()}
           </div>
         </Show>
 
-        {/* Persistent 3D Pit-Wall Circuit Telemetry Stage */}
-        <Show when={activeMode() !== "companion"}>
-          <section {...stylex.attrs(s.stageCard)} aria-label="3D Pit-Wall Circuit Telemetry Stage">
-            <div {...stylex.attrs(s.toolbar)}>
-              <div {...stylex.attrs(s.ctrlGroup)}>
-                <button
-                  type="button"
-                  {...stylex.attrs(s.btn, camMode() === "3d" && s.btnActive)}
-                  onClick={() => setCamMode("3d")}
-                >
-                  3D Broadcast
-                </button>
-                <button
-                  type="button"
-                  {...stylex.attrs(s.btn, camMode() === "chase" && s.btnActive)}
-                  onClick={() => setCamMode("chase")}
-                >
-                  Chase Target
-                </button>
-                <button
-                  type="button"
-                  {...stylex.attrs(s.btn, camMode() === "top" && s.btnActive)}
-                  onClick={() => setCamMode("top")}
-                >
-                  Track Map
-                </button>
-                <button
-                  type="button"
-                  {...stylex.attrs(s.btn, autoOrbit() && s.btnActive)}
-                  onClick={() => setAutoOrbit((v) => !v)}
-                >
-                  {autoOrbit() ? "Orbit ON" : "Orbit OFF"}
-                </button>
-              </div>
-
-              <Show when={bundle()}>
-                {(b) => (
-                  <div {...stylex.attrs(s.scrubberWrap)}>
-                    <span {...stylex.attrs(s.monoBadge)}>
-                      LAP {lapNumber()} / {b().total_laps}
-                    </span>
-                    <input
-                      id="lap-scrubber"
-                      type="range"
-                      min="1"
-                      max={String(b().total_laps)}
-                      value={String(lapNumber())}
-                      aria-label="Race lap scrubber"
-                      {...stylex.attrs(s.scrubber)}
-                      onInput={(e) => setLapNumber(Number(e.currentTarget.value))}
-                    />
-                    <button
-                      type="button"
-                      {...stylex.attrs(s.btn)}
-                      onClick={() => setLapNumber(b().decision_lap)}
-                    >
-                      Decision L{b().decision_lap}
-                    </button>
+        <Show when={caseBundle()}>
+          {(b) => (
+            <>
+              {/* Band 1: Counterfactual Strategy & Two-Car Game Theory */}
+              <section style={{ display: "flex", "flex-direction": "column", gap: "22px" }}>
+                <div {...stylex.attrs(s.bandHead)}>
+                  <div>
+                    <h2 {...stylex.attrs(s.bandTitle)}>
+                      Pit-window simulation and undercut game theory
+                    </h2>
+                    <p {...stylex.attrs(s.bandLead)}>
+                      Boxing one lap early buys fresh-tyre pace to leapfrog the car ahead (an
+                      undercut), unless pit loss drops you behind a midfield DRS train. Below, the
+                      20-car Monte Carlo engine replays the rest of the Grand Prix under shared
+                      random scenarios, then solves the two-car Stackelberg and Nash equilibrium
+                      against your closest rival.
+                    </p>
                   </div>
-                )}
-              </Show>
-
-              <Show when={currentFrame()}>
-                {(fr) => (
-                  <div {...stylex.attrs(s.ctrlGroup)}>
-                    <span {...stylex.attrs(s.monoBadge)}>{fr().track_status}</span>
-                    <span {...stylex.attrs(s.monoBadge)}>{fr().track_temp.toFixed(1)}°C</span>
-                    <span {...stylex.attrs(s.monoBadge)}>
-                      SC5{" "}
-                      {fr().sc_hazard_next5 !== null
-                        ? `${(fr().sc_hazard_next5! * 100).toFixed(1)}%`
-                        : "—"}
-                    </span>
-                  </div>
-                )}
-              </Show>
-            </div>
-
-            <TrackWebGPUStage
-              trackSlug={stageSlug()}
-              frame={currentFrame()}
-              targetDriverNumber={bundle()?.target_driver_number ?? 81}
-              camMode={camMode()}
-              autoOrbit={autoOrbit()}
-              rejoinPitLap={rejoinPitLap()}
-              rejoinDelayS={rejoinDelayS()}
-              isLightTheme={isLightTheme()}
-              overlayMode={stageOverlayMode()}
-              gpsSpline={
-                stageSlug() === qualiBundle()?.slug ? qualiBundle()?.gps_spline : undefined
-              }
-              rivalBubbles={qualiBundle()?.release_window.rival_bubbles}
-              miniSectors={qualiBundle()?.telemetry_comparison?.mini_sectors}
-              telemetryCursorNorm={telemetryCursorNorm()}
-              driverACode={qualiBundle()?.telemetry_comparison?.driver_a_code}
-              driverBCode={qualiBundle()?.telemetry_comparison?.driver_b_code}
-              onModeChange={(m) => setCamMode(m)}
-            />
-          </section>
-        </Show>
-
-        {/* Workspace 1: Race Day Strategy */}
-        <Show when={activeMode() === "race"}>
-          <Show when={bundle()}>
-            {(b) => (
-              <>
-                <div {...stylex.attrs(s.raceGrid)}>
-                  <section {...stylex.attrs(s.card)}>
-                    <div {...stylex.attrs(s.cardHead)}>
-                      <div>
-                        <h1 {...stylex.attrs(s.cardTitle)}>
-                          {b().year} {b().circuit} — Live causal timing tower (Lap {lapNumber()})
-                        </h1>
-                        <p {...stylex.attrs(s.cardSub)}>
-                          Compares road order (Pos) against pit-equalized virtual order (Virt).
-                          Deg/L tracks live tyre wear per lap (M1-v2 Kalman filter), PM2 estimates
-                          next-lap pit odds, and ML-1 forecasts lap time 5 laps ahead with an 80%
-                          uncertainty band.
-                        </p>
-                      </div>
-                      <div {...stylex.attrs(s.ctrlGroup)}>
-                        <span {...stylex.attrs(s.monoBadge)}>
-                          Target: {b().target_driver_code} ({b().target_team_name})
-                        </span>
-                        <button
-                          type="button"
-                          {...stylex.attrs(s.btn)}
-                          onClick={() => openCompanion("signal-causality")}
-                        >
-                          ? First Principles
-                        </button>
-                      </div>
-                    </div>
-
-                    <div
-                      {...stylex.attrs(s.tableWrap)}
-                      tabindex="0"
-                      role="region"
-                      aria-label="Live Timing Tower"
-                    >
-                      <table {...stylex.attrs(s.table)}>
-                        <thead>
-                          <tr>
-                            <th {...stylex.attrs(s.th)}>Pos</th>
-                            <th {...stylex.attrs(s.th)}>Virt</th>
-                            <th {...stylex.attrs(s.th)}>Driver</th>
-                            <th {...stylex.attrs(s.th)}>Gap</th>
-                            <th {...stylex.attrs(s.th)}>Tyre</th>
-                            <th {...stylex.attrs(s.th)}>Deg/L</th>
-                            <th {...stylex.attrs(s.th)}>PM2 Pit%</th>
-                            <th {...stylex.attrs(s.th)}>ML-1 h=5</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <For each={currentFrame()?.cars ?? []}>
-                            {(car, idx) => {
-                              const isTarget = car.driver_number === b().target_driver_number;
-                              const allCars = currentFrame()?.cars ?? [];
-                              return (
-                                <tr {...stylex.attrs(isTarget && s.targetRow)}>
-                                  <td {...stylex.attrs(s.td)}>P{car.live_position}</td>
-                                  <td {...stylex.attrs(s.td)}>vP{car.pit_corrected_position}</td>
-                                  <td {...stylex.attrs(s.td)}>
-                                    <strong>{car.driver_code}</strong>{" "}
-                                    {car.unserved_penalty_s > 0 ? (
-                                      <span style={{ color: "#f87171", "font-size": "10.5px" }}>
-                                        +{car.unserved_penalty_s.toFixed(0)}s
-                                      </span>
-                                    ) : null}
-                                  </td>
-                                  <td {...stylex.attrs(s.td)}>
-                                    {formatTimingGap(car, idx(), allCars, "leader")}
-                                  </td>
-                                  <td {...stylex.attrs(s.td)}>
-                                    <span
-                                      {...stylex.attrs(s.compDot)}
-                                      style={{ "background-color": compoundColor(car.compound) }}
-                                    >
-                                      {compoundLetter(car.compound)}
-                                    </span>{" "}
-                                    {car.tyre_age}L
-                                  </td>
-                                  <td {...stylex.attrs(s.td)}>
-                                    {car.deg_slope_mean !== null
-                                      ? `${car.deg_slope_mean >= 0 ? "+" : ""}${car.deg_slope_mean.toFixed(3)}s`
-                                      : "—"}
-                                  </td>
-                                  <td {...stylex.attrs(s.td)}>
-                                    {car.pit_next_lap_prob !== null
-                                      ? `${(car.pit_next_lap_prob * 100).toFixed(1)}%`
-                                      : "—"}
-                                  </td>
-                                  <td {...stylex.attrs(s.td)}>
-                                    {car.pred_lap_h5_s !== null
-                                      ? `${car.pred_lap_h5_s.toFixed(2)}±${(car.pred_lap_h5_hw80_s ?? 0).toFixed(2)}s`
-                                      : "—"}
-                                  </td>
-                                </tr>
-                              );
-                            }}
-                          </For>
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
-
-                  <section {...stylex.attrs(s.card)}>
-                    <div {...stylex.attrs(s.cardHead)}>
-                      <div>
-                        <h2 {...stylex.attrs(s.cardTitle)}>
-                          Forecast vs actual pace (5 laps ahead, 80% confidence band)
-                        </h2>
-                        <p {...stylex.attrs(s.cardSub)}>
-                          Every forecast was issued strictly 5 laps before the lap occurred for{" "}
-                          {b().target_driver_code}. The OnlineACI uncertainty band widens or narrows
-                          automatically when tyre wear or rain shifts, targeting 80% real coverage.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        {...stylex.attrs(s.btn)}
-                        onClick={() => openCompanion("conformal-pace")}
-                      >
-                        ? How ACI &amp; CQR Work
-                      </button>
-                    </div>
-                    <ScoredPaceChart
-                      points={b().scored_target_h5}
-                      decisionLap={b().decision_lap}
-                      circuit={b().circuit}
-                    />
-                  </section>
+                  <Link to="/learn" {...stylex.attrs(s.editorialLink)}>
+                    How CRN &amp; Nash work →
+                  </Link>
                 </div>
 
-                {/* Coupled 20-Car Monte Carlo Pit Window + Joint Strategy Sweep */}
                 <LiveWasmSandbox
                   grid={b().sim_grid}
-                  defaultDriverNumber={b().target_driver_number}
+                  defaultDriverNumber={activeDriverNum()}
                   defaultCompound={defaultCompound()}
                   candidateLaps={candidateLaps()}
                   actualPitLap={b().actual_pit_lap}
@@ -661,130 +772,77 @@ export function PitWallWorkspace() {
                   }}
                 />
 
-                {/* Multi-Agent Nash / Stackelberg / Teammate Split Pit-Duel Solver */}
-                <NashDuelPanel grid={b().sim_grid} defaultEgoNumber={b().target_driver_number} />
-              </>
-            )}
-          </Show>
-        </Show>
+                <NashDuelPanel grid={b().sim_grid} defaultEgoNumber={activeDriverNum()} />
+              </section>
 
-        {/* Workspace 2: Saturday Qualifying Intelligence */}
-        <Show when={activeMode() === "qualifying"}>
-          <QualifyingPanel
-            bundle={qualiBundle()}
-            qualiSlug={qualiSlug()}
-            onSelectQualiSlug={(slug) => setQualiSlug(slug)}
-          />
-        </Show>
+              {/* Band 2: Causal Pace Forecast & Conformal Calibration */}
+              <section style={{ display: "flex", "flex-direction": "column", gap: "22px" }}>
+                <div {...stylex.attrs(s.bandHead)}>
+                  <div>
+                    <h2 {...stylex.attrs(s.bandTitle)}>
+                      5-lap ex-ante pace forecast and adaptive uncertainty
+                    </h2>
+                    <p {...stylex.attrs(s.bandLead)}>
+                      Every prediction on this chart was locked in strictly 5 laps before the lap
+                      took place for {b().target_driver_code}. The hybrid ML-1 model adjusts a
+                      recursive Kalman pace filter using residual boosted trees, while OnlineACI
+                      widens or tightens the shaded 80% interval automatically whenever grip shifts.
+                    </p>
+                  </div>
+                  <Link to="/learn" {...stylex.attrs(s.editorialLink)}>
+                    Read First-Principles Guide →
+                  </Link>
+                </div>
 
-        {/* Workspace 3: 20Hz Car Telemetry & Braking Diagnostics */}
-        <Show when={activeMode() === "telemetry"}>
-          <TelemetryPanel
-            bundle={qualiBundle()}
-            qualiSlug={qualiSlug()}
-            onSelectQualiSlug={(slug) => setQualiSlug(slug)}
-            cursorNorm={telemetryCursorNorm()}
-            onCursorNormChange={(v) => setTelemetryCursorNorm(v)}
-          />
-        </Show>
-
-        {/* Workspace 4: Full 86-Race Holdout Model Gates & Honest Rejections */}
-        <Show when={activeMode() === "models"}>
-          <section {...stylex.attrs(s.card)} aria-label="86-Race Out-of-Sample Model Lab">
-            <div {...stylex.attrs(s.cardHead)}>
-              <div>
-                <h1 {...stylex.attrs(s.cardTitle)}>
-                  86-race out-of-sample model benchmarks (2023–2024 train to unseen 2025 &amp; 2026)
-                </h1>
-                <p {...stylex.attrs(s.cardSub)}>
-                  Every machine learning model is evaluated on future seasons it never trained on,
-                  including the 2026 regulation reset. When a simpler statistical baseline beats ML
-                  out of sample (such as Safety Cars or blocked traffic delay), the ML candidate
-                  stays honestly rejected.
-                </p>
-              </div>
-              <div {...stylex.attrs(s.ctrlGroup)}>
-                <Show when={manifest()}>
-                  {(m) => (
-                    <span {...stylex.attrs(s.monoBadge)}>
-                      {m().n_races_train} Train · {m().n_races_2025} Holdout 2025 ·{" "}
-                      {m().n_races_2026} RegShift 2026 · 1,000-race sim{" "}
-                      {m().sim20_1000_rollouts_median_ms}ms
-                    </span>
-                  )}
-                </Show>
-                <button
-                  type="button"
-                  {...stylex.attrs(s.btn)}
-                  onClick={() => openCompanion("survival-cliff")}
-                >
-                  ? Why Models Pass or Fail
-                </button>
-              </div>
-            </div>
-
-            <div {...stylex.attrs(s.gateGrid)}>
-              <For each={manifest()?.models ?? []}>
-                {(row) => (
-                  <article {...stylex.attrs(s.gateCard)}>
-                    <span
-                      {...stylex.attrs(
-                        row.verdict === "PASSED"
-                          ? s.verdictPass
-                          : row.verdict === "NEGATIVE_REJECTED"
-                            ? s.verdictReject
-                            : s.verdictCond,
-                      )}
-                    >
-                      {row.verdict}
-                    </span>
-                    <h3 style={{ margin: "2px 0 0", "font-size": "15px" }}>{row.model_id}</h3>
-                    <p style={{ margin: 0, "font-size": "12px", color: "#9aa5b6" }}>{row.task}</p>
-                    <div
-                      style={{
-                        "font-family": "var(--font-mono)",
-                        "font-size": "11.5px",
-                        "margin-top": "4px",
-                      }}
-                    >
-                      <div>
-                        <strong>2025:</strong> {row.split_2025}
-                      </div>
-                      <div>
-                        <strong>2026:</strong> {row.split_2026}
-                      </div>
-                    </div>
-                  </article>
-                )}
-              </For>
-            </div>
-          </section>
-        </Show>
-
-        {/* Workspace 5: Live WebSocket Feed & Tool-Calling AI Strategy Copilot */}
-        <Show when={activeMode() === "copilot"}>
-          <LiveCopilotPanel
-            caseSlug={selectedSlug()}
-            qualiSlug={qualiSlug()}
-            bundle={bundle()}
-            qualiBundle={qualiBundle()}
-            manifest={manifest()}
-            liveRaceCount={liveRaceCount()}
-            onJumpToLap={(lap) => setLapNumber(lap)}
-          />
-        </Show>
-
-        {/* Workspace 6: First-Principles DS/ML Companion & Interactive Labs */}
-        <Show when={activeMode() === "companion"}>
-          <FirstPrinciplesCompanion
-            activeTopic={companionTopic()}
-            onSelectTopic={(topic) => setCompanionTopic(topic)}
-            bundle={bundle()}
-            qualiBundle={qualiBundle()}
-            manifest={manifest()}
-          />
+                <ScoredPaceChart
+                  points={b().scored_target_h5}
+                  decisionLap={b().decision_lap}
+                  circuit={b().circuit}
+                />
+              </section>
+            </>
+          )}
         </Show>
       </main>
+
+      {/* Slide-Over Strategy Engineer Copilot & Live Causal Stream */}
+      <Show when={copilotOpen()}>
+        <div
+          {...stylex.attrs(s.drawerBackdrop)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Strategy Engineer Copilot"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCopilotOpen(false);
+          }}
+        >
+          <div {...stylex.attrs(s.drawerSheet)}>
+            <div {...stylex.attrs(s.drawerTop)}>
+              <h2 style={{ margin: 0, "font-family": "var(--font-display)", "font-size": "20px" }}>
+                Strategy Engineer &amp; Live Causal Feed
+              </h2>
+              <button
+                id="close-copilot-btn"
+                type="button"
+                {...stylex.attrs(s.ghostBtn)}
+                onClick={() => setCopilotOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            <LiveCopilotPanel
+              caseSlug={selectedCaseSlug()}
+              qualiSlug={selectedQualiSlug()}
+              bundle={caseBundle()}
+              qualiBundle={qualiBundle()}
+              manifest={manifest()}
+              liveRaceCount={liveRaceCount()}
+              onJumpToLap={(lap) => setLapNumber(lap)}
+            />
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }

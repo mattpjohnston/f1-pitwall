@@ -12,16 +12,16 @@ export const Route = createRootRoute({
       {
         name: "description",
         content:
-          "Formula 1 Pit Wall: live 20-car Monte Carlo and game-theoretic race strategy, Saturday qualifying traffic optimization, 20Hz GPS telemetry, 86-race holdout ML benchmarks, and first-principles interactive labs.",
+          "APEX Pit Wall: live 20-car Formula 1 race strategy, Saturday qualifying traffic intelligence, 20Hz GPS telemetry, 86-race scientific benchmarks, and interactive first-principles ML essays.",
       },
-      { title: "F1 Pit Wall | Race Strategy, Telemetry & Applied ML" },
+      { title: "APEX | Formula 1 Pit Wall, Telemetry & First-Principles ML" },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap",
       },
       { rel: "stylesheet", href: globalCssUrl },
       ...(import.meta.env.DEV ? [{ rel: "stylesheet", href: "/virtual:stylex.css" }] : []),
@@ -51,7 +51,7 @@ function RootDocument(props: { children: JSX.Element }) {
         <HeadContent />
       </head>
       <body>
-        <Loading fallback={<div>Initializing F1 Pit Wall...</div>}>{props.children}</Loading>
+        <Loading fallback={<div>Initializing APEX Pit Wall...</div>}>{props.children}</Loading>
         <Scripts />
       </body>
     </html>

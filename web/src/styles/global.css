@@ -1,14 +1,14 @@
 :root {
-  color-scheme: light dark;
-  --font-display: "Barlow Condensed", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color-scheme: dark light;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: var(--font-sans);
 }
 
 html {
   scroll-behavior: smooth;
-  scroll-padding-top: 76px;
+  scroll-padding-top: 78px;
 }
 
 *,
@@ -19,23 +19,20 @@ html {
 
 body {
   margin: 0;
-  background: #f4f2ec;
-  color: #11161f;
+  background: #050507;
+  color: #f5f6f8;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-html[data-theme="dark"] body {
-  background: #0c1016;
-  color: #f1f4f8;
+html[data-theme="light"] body {
+  background: #f6f6f3;
+  color: #0a0b0e;
 }
 
 :focus-visible {
-  outline: 2px solid #1d4ed8;
+  outline: 2px solid #ff4d00;
   outline-offset: 2px;
-}
-
-html[data-theme="dark"] :focus-visible {
-  outline-color: #60a5fa;
 }
 
 .mono {
@@ -43,78 +40,31 @@ html[data-theme="dark"] :focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-input[type="range"],
-#lap-slider {
+input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 6px;
+  height: 4px;
   border-radius: 999px;
-  background: rgba(100, 116, 139, 0.28);
-  accent-color: #1d4ed8;
+  background: rgba(146, 152, 166, 0.25);
+  accent-color: #ff4d00;
   cursor: pointer;
 }
 
-html[data-theme="dark"] input[type="range"],
-html[data-theme="dark"] #lap-slider {
-  accent-color: #60a5fa;
-}
-
-input[type="range"]::-webkit-slider-thumb,
-#lap-slider::-webkit-slider-thumb {
+input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #1d4ed8;
-  border: 2px solid #ffffff;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ff4d00;
+  border: 2px solid #f5f6f8;
   cursor: pointer;
 }
 
-html[data-theme="dark"] input[type="range"]::-webkit-slider-thumb,
-html[data-theme="dark"] #lap-slider::-webkit-slider-thumb {
-  background: #60a5fa;
-  border-color: #0c1016;
-}
-
-#lap-slider::-webkit-slider-thumb {
-  border-radius: 3px;
-  background: #c25900;
-}
-
-html[data-theme="dark"] #lap-slider::-webkit-slider-thumb {
-  background: #fb923c;
-}
-
-[popover] {
-  margin: 0;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  @supports (transition-behavior: allow-discrete) {
-    [popover] {
-      opacity: 0;
-      transform: translateY(6px);
-      transition:
-        opacity 150ms ease-out,
-        transform 150ms ease-out,
-        display 150ms allow-discrete,
-        overlay 150ms allow-discrete;
-    }
-
-    [popover]:popover-open {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    @starting-style {
-      [popover]:popover-open {
-        opacity: 0;
-        transform: translateY(6px);
-      }
-    }
-  }
+html[data-theme="light"] input[type="range"]::-webkit-slider-thumb {
+  background: #d93d00;
+  border-color: #ffffff;
 }
 
 @media (prefers-reduced-motion: reduce) {
