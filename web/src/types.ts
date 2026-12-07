@@ -433,6 +433,64 @@ export interface CopilotResponse {
 }
 
 export type PitWallMode = "replay" | "live";
+export type WeekendSessionKind = "practice" | "qualifying" | "race";
+
+export interface PracticeStandingRow {
+  position: number;
+  driver_number: number;
+  driver_code: string;
+  team_name: string;
+  best_lap_s: number;
+  gap_to_best_s: number;
+  best_compound: string;
+  laps_completed: number;
+  best_s1_s: number | null;
+  best_s2_s: number | null;
+  best_s3_s: number | null;
+  top_speed_kph: number | null;
+  long_run_pace_s: number | null;
+  long_run_compound: string | null;
+  long_run_deg_s_per_lap: number | null;
+}
+
+export interface PracticeLongRunStint {
+  driver_number: number;
+  driver_code: string;
+  team_name: string;
+  compound: string;
+  stint_laps: number;
+  mean_lap_s: number;
+  deg_slope_s_per_lap: number;
+  fuel_adj_pace_s: number;
+}
+
+export interface PracticeCompoundSummary {
+  compound: string;
+  n_long_stints: number;
+  median_long_run_pace_s: number;
+  median_deg_s_per_lap: number;
+}
+
+export interface PracticeTimelineFrame {
+  elapsed_min: number;
+  active_cars: number;
+  leader_code: string;
+  leader_lap_s: number;
+  standings: PracticeStandingRow[];
+}
+
+export interface PracticeIntelligenceBundle {
+  slug: string;
+  session_key: number;
+  session_name: string;
+  year: number;
+  circuit: string;
+  duration_min: number;
+  standings: PracticeStandingRow[];
+  long_runs: PracticeLongRunStint[];
+  compound_summary: PracticeCompoundSummary[];
+  timeline: PracticeTimelineFrame[];
+}
 
 export type IncidentScenarioId =
   | "baseline"
@@ -448,6 +506,7 @@ export interface LiveSessionInfo {
   country: string;
   session_name: string;
   session_type: string;
+  session_category?: WeekendSessionKind;
   date_start: string;
   date_end: string | null;
   scheduled_laps: number;

@@ -88,9 +88,21 @@ class LiveSessionInfo(BaseModel):
     country: str
     session_name: str
     session_type: str
+    session_category: Literal["practice", "qualifying", "race"] = "race"
     date_start: str
     date_end: str | None = None
     scheduled_laps: int = 57
+
+
+def classify_session_category(
+    session_type: str, session_name: str
+) -> Literal["practice", "qualifying", "race"]:
+    joined = f"{session_type} {session_name}".lower()
+    if "practice" in joined or "fp1" in joined or "fp2" in joined or "fp3" in joined:
+        return "practice"
+    if "qualif" in joined or "shootout" in joined:
+        return "qualifying"
+    return "race"
 
 
 class LiveStatusResponse(BaseModel):
@@ -115,6 +127,7 @@ def _to_session_info(raw: RawSessionPayload) -> LiveSessionInfo:
         country=raw.country_name or "",
         session_name=raw.session_name or raw.session_type or "Session",
         session_type=raw.session_type or "",
+        session_category=classify_session_category(raw.session_type or "", raw.session_name or ""),
         date_start=raw.date_start.isoformat() if raw.date_start else "",
         date_end=raw.date_end.isoformat() if raw.date_end else None,
         scheduled_laps=CIRCUIT_SCHEDULED_LAPS.get(circuit, 57),

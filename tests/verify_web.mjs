@@ -84,54 +84,59 @@ try {
     if (msg.type() === "error") errors.push(`CONSOLE_ERROR: ${msg.text()}`);
   });
 
-  // 1. `/` Full-Viewport Pit Wall Hero + Inline Race Decision Console (Replay Audit)
+  // 1. `/` Full-Viewport Pit Wall Hero (Broadcast View, Race Session)
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-stage-ready="true"]', { timeout: 15000 });
   await page.waitForSelector("#decision-console", { timeout: 10000 });
   await page.waitForSelector("#radio-call-panel", { timeout: 10000 });
+  await checkNoTechLeaks("Route / Broadcast Race");
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-01-pitwall-hero.png") });
+
+  // Switch to Engineer view and test Decision Console + Nash solver
+  await page.locator("#view-engineer-btn").click();
+  await page.waitForSelector("#nash-run-btn", { timeout: 10000 });
   await page.waitForFunction(
     () =>
       document.body.innerText.includes("SOLVED IN") &&
       document.body.innerText.toUpperCase().includes("STACKELBERG"),
     { timeout: 15000 },
   );
-  await checkNoTechLeaks("Route / Pit Wall");
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: path.join(SHOT_DIR, "apex-01-pitwall-hero.png") });
-
-  // Scroll to inline Race Decision Console and fire one-click Safety Car & Rival Cover triggers
   await page.locator("#decision-console").scrollIntoViewIfNeeded();
-  await page.locator("#trigger-sc_now").click();
-  await page.waitForFunction(
-    () => document.querySelector("#radio-call-panel")?.textContent?.includes("ms") ?? false,
-    { timeout: 10000 },
-  );
-  await page.waitForTimeout(400);
   await page.locator("#trigger-rival_boxes_now").click();
   await page.waitForFunction(
     () => document.querySelector("#radio-call-panel")?.textContent?.includes("Nash") ?? false,
     { timeout: 10000 },
   );
-  await checkNoTechLeaks("Decision Console Triggers");
+  await checkNoTechLeaks("Route / Engineer Console");
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(SHOT_DIR, "apex-02-decision-console.png") });
 
-  // Switch to Live Race Day mode, advance +1 lap, verify anti-hindsight lock & Live Monitor
+  // Switch to Free Practice session (FP2) & verify timing tower + long-run desk
   await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator("#session-practice-btn").click();
+  await page.waitForSelector("#practice-desk", { timeout: 10000 });
+  await checkNoTechLeaks("Route / Practice FP2");
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-03-practice-fp2.png") });
+
+  // Switch to Qualifying session inside Live, then verify Live Race Day clock mode
+  await page.locator("#session-qualifying-btn").click();
+  await page.waitForSelector("#qualifying-call-sheet", { timeout: 10000 });
+  await checkNoTechLeaks("Route / Qualifying Live");
+
+  await page.locator("#session-race-btn").click();
   await page.locator("#mode-live-btn").click();
   await page.waitForSelector("#live-step-btn", { timeout: 10000 });
-  await page.locator("#live-play-btn").click(); // pause auto-ticker for deterministic capture
+  await page.locator("#live-play-btn").click();
   await page.locator("#live-step-btn").click();
-  await page.locator("#decision-console").scrollIntoViewIfNeeded();
   await page.waitForFunction(
     () => document.body.innerText.includes("Live race day monitor"),
     { timeout: 10000 },
   );
   await checkNoTechLeaks("Live Race Day Mode");
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: path.join(SHOT_DIR, "apex-03-live-raceday.png") });
 
-  // 2. `/qualifying` Qualifying Studio + Qualifying Call Sheet
+  // 2. `/qualifying` Telemetry Studio (20Hz Corner Braking + Mini-Sectors)
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.locator("#nav-qualifying").click();
   await page.waitForSelector("#qualifying-call-sheet", { timeout: 10000 });
@@ -139,7 +144,7 @@ try {
     () => document.body.innerText.includes("20Hz car telemetry and corner braking diagnostics"),
     { timeout: 10000 },
   );
-  await checkNoTechLeaks("Route /qualifying");
+  await checkNoTechLeaks("Route /qualifying Telemetry");
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(SHOT_DIR, "apex-04-qualifying-20hz.png") });
 

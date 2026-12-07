@@ -192,3 +192,11 @@ def test_server_live_status_and_scenario_endpoints() -> None:
         assert body["trigger"] == "sc_now"
         assert body["regret_curve"] is not None
         assert body["call_stamp"]
+
+        pr_resp = client.get("/api/practice/2025_sakhir")
+        assert pr_resp.status_code == 200
+        pr_body = pr_resp.json()
+        assert pr_body["session_name"] == "Practice 2"
+        assert len(pr_body["standings"]) >= 18
+        assert len(pr_body["long_runs"]) >= 5
+        assert len(pr_body["timeline"]) >= 5

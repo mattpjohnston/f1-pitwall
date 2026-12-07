@@ -2,6 +2,7 @@ import type {
   BenchmarkManifestBundle,
   CaseStudyAuditBundle,
   LiveStatusResponse,
+  PracticeIntelligenceBundle,
   QualifyingIntelligenceBundle,
 } from "../types";
 
@@ -27,6 +28,12 @@ export async function fetchQualifyingBundle(slug: string): Promise<QualifyingInt
   const resp = await fetch(`/bundles/quali_${normalized}.json`);
   if (!resp.ok) throw new Error(`HTTP ${resp.status} loading quali_${normalized}.json`);
   return (await resp.json()) as QualifyingIntelligenceBundle;
+}
+
+export async function fetchPracticeBundle(slug: string): Promise<PracticeIntelligenceBundle> {
+  const resp = await fetch(`/bundles/practice_${slug}.json`);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status} loading practice_${slug}.json`);
+  return (await resp.json()) as PracticeIntelligenceBundle;
 }
 
 export function isLiveServerPresent(): boolean {

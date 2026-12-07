@@ -36,6 +36,7 @@ from f1_core.ingest.qualifying import (
 )
 from f1_core.models.pace_bayes import PriorParams, fit_priors
 from f1_core.models.pit_policy import DryCompound
+from f1_core.models.practice import PracticeIntelligenceBundle, build_practice_bundle
 from f1_core.models.qualifying import QualifyingIntelligenceBundle, build_qualifying_intelligence
 from f1_core.server.copilot import (
     CopilotQueryRequest,
@@ -184,6 +185,7 @@ def create_app(
         else DEFAULT_WEB_DIR / "public" / "bundles"
     )
     quali_cache: dict[str, QualifyingIntelligenceBundle] = {}
+    practice_cache: dict[str, PracticeIntelligenceBundle] = {}
 
     priors_cache: PriorParams | None = None
 
@@ -316,6 +318,17 @@ def create_app(
         intel = build_qualifying_intelligence(sess)
         quali_cache[slug] = intel
         return intel
+
+    @get("/api/practice/{slug:str}", sync_to_thread=False)
+    def get_practice_intelligence(slug: FromPath[str]) -> PracticeIntelligenceBundle:
+        if slug in practice_cache:
+            return practice_cache[slug]
+        try:
+            bundle = build_practice_bundle(slug, data_dir=resolved_data_dir)
+        except FileNotFoundError as err:
+            raise HTTPException(status_code=404, detail=str(err)) from err
+        practice_cache[slug] = bundle
+        return bundle
 
     @post("/api/strategy/nash-duel", status_code=200, sync_to_thread=False)
     def post_nash_duel(data: JSONBody[NashDuelRequest]) -> NashPitDuelResult:
@@ -568,6 +581,7 @@ def create_app(
             get_replay_at_lap,
             get_qualifying_sessions,
             get_qualifying_intelligence,
+            get_practice_intelligence,
             post_nash_duel,
             post_copilot_query,
             get_live_status,

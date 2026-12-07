@@ -958,8 +958,8 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
               }
             }
 
-            // Projected Pit-Rejoin Ghost
-            if (hasTarget && latest.overlayMode === "race") {
+            // Projected Pit-Rejoin Ghost (active in Race mode when a pit lap is projected)
+            if (hasTarget && latest.overlayMode === "race" && latest.pitLap !== null) {
               const pitPenS = builtCircuit.pitLossS + latest.delayS;
               const ghostPh = (((targetPhase - pitPenS / builtCircuit.refLapS) % 1) + 1) % 1;
               const gp = sampleCircuit(builtCircuit, ghostPh);
