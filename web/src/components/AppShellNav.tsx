@@ -175,7 +175,7 @@ export function AppShellNav(props: AppShellNavProps) {
       <div {...stylex.attrs(s.inner)}>
         <Link to="/" {...stylex.attrs(s.brand)}>
           <span {...stylex.attrs(s.mark)} aria-hidden="true" />
-          <span {...stylex.attrs(s.wordmark)}>APEX</span>
+          <span {...stylex.attrs(s.wordmark)}>Pitwall</span>
         </Link>
 
         <nav

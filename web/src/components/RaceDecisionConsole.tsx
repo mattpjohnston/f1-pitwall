@@ -330,6 +330,7 @@ const s = stylex.create({
 export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
   const [nextCompound, setNextCompound] = createSignal<DryCompound>("HARD");
   const [rivalOverride, setRivalOverride] = createSignal<number | null>(null);
+  const [workerReady, setWorkerReady] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [sweepRes, setSweepRes] = createSignal<PitWindowRegretCurve | null>(null);
   const [duelRes, setDuelRes] = createSignal<NashPitDuelResult | null>(null);
@@ -455,8 +456,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
       }
     };
     worker = w;
-    runCurrentScenario();
+    setWorkerReady(true);
     return () => {
+      setWorkerReady(false);
       w.terminate();
       worker = null;
     };
@@ -523,6 +525,7 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
   createEffect(
     () =>
       [
+        workerReady(),
         props.bundle.slug,
         props.currentLap,
         props.targetDriverNumber,
@@ -530,8 +533,8 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
         nextCompound(),
         rivalOverride(),
       ] as const,
-    () => {
-      runCurrentScenario();
+    ([ready]) => {
+      if (ready) runCurrentScenario();
     },
   );
 

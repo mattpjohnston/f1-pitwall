@@ -100,13 +100,15 @@ try {
     () =>
       document.body.innerText.includes("SOLVED IN") &&
       document.body.innerText.toUpperCase().includes("STACKELBERG"),
+    undefined,
     { timeout: 15000 },
   );
   await page.locator("#decision-console").scrollIntoViewIfNeeded();
   await page.locator("#trigger-rival_boxes_now").click();
   await page.waitForFunction(
     () => document.querySelector("#radio-call-panel")?.textContent?.includes("Nash") ?? false,
-    { timeout: 10000 },
+    undefined,
+    { timeout: 15000 },
   );
   await checkNoTechLeaks("Route / Engineer Console");
   await page.waitForTimeout(350);

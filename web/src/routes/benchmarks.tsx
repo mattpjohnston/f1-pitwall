@@ -217,7 +217,7 @@ function BenchmarksPage() {
         <header {...stylex.attrs(s.hero)}>
           <h1 {...stylex.attrs(s.title)}>Holdout benchmarks across 86 Grand Prix</h1>
           <p {...stylex.attrs(s.lead)}>
-            APEX trains every model on 40 races from 2023 and 2024, then scores it on two unseen
+            Pitwall trains every model on 40 races from 2023 and 2024, then scores it on two unseen
             seasons: 24 races in 2025 and 22 races after the 2026 regulation change. When a
             statistical baseline beats an ML model out of sample, the baseline ships instead.
           </p>

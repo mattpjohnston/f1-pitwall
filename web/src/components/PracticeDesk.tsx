@@ -155,7 +155,7 @@ export function PracticeDesk(props: PracticeDeskProps) {
               <h2 {...stylex.attrs(s.title)}>{b().session_name} long-run pace and tyre wear</h2>
               <p {...stylex.attrs(s.sub)}>
                 Teams run high-fuel race simulations during {b().session_name} to estimate Sunday
-                degradation. APEX filters green stints of 5 or more laps, adjusts for 0.06 s/lap
+                degradation. Pitwall filters green stints of 5 or more laps, adjusts for 0.06 s/lap
                 fuel burn, and ranks race pace by compound.
               </p>
             </div>

@@ -72,7 +72,7 @@ const CHAPTERS: readonly ChapterEssay[] = [
       },
       {
         heading: "3. Causal features use only completed laps",
-        body: "Public stint tables include a lap_end column showing when a driver later pitted. Training a live model on stint length or stint averages leaks future information. On Lap 11, no team knows whether a car will pit on Lap 14 or Lap 26. APEX computes every feature forward using only laps with finish_ts at or before the current lap.",
+        body: "Public stint tables include a lap_end column showing when a driver later pitted. Training a live model on stint length or stint averages leaks future information. On Lap 11, no team knows whether a car will pit on Lap 14 or Lap 26. Pitwall computes every feature forward using only laps with finish_ts at or before the current lap.",
       },
     ],
     equationTitle: "Additive physical pace model",
@@ -292,7 +292,7 @@ const CHAPTERS: readonly ChapterEssay[] = [
       },
       {
         heading: "3. Ring-phase traffic projection",
-        body: "Waiting until the final 90 seconds of Q3 maximizes grip, unless your car catches a slow cool-down car in a corner. Representing the closed GPS circuit as a phase phi in [0, 1), APEX projects every rival's out-lap at 1.20 times reference pace and push-lap pace across 6 checkpoints for each release second, balancing dirty-air loss against track evolution.",
+        body: "Waiting until the final 90 seconds of Q3 maximizes grip, unless your car catches a slow cool-down car in a corner. Representing the closed GPS circuit as a phase phi in [0, 1), Pitwall projects every rival's out-lap at 1.20 times reference pace and push-lap pace across 6 checkpoints for each release second, balancing dirty-air loss against track evolution.",
       },
     ],
     equationTitle: "Within-driver fixed-effects evolution and circular gap",

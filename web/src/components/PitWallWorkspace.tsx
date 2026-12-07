@@ -789,7 +789,7 @@ export function PitWallWorkspace() {
           <h1 {...stylex.attrs(s.heroTitle)}>
             {caseBundle()
               ? `${caseBundle()!.year} ${caseBundle()!.circuit} · ${sessionTitleLabel()}`
-              : "APEX Live"}
+              : "Pitwall Live"}
           </h1>
           <div {...stylex.attrs(s.heroSubRow)}>
             <select
@@ -1575,7 +1575,7 @@ export function PitWallWorkspace() {
                         5-lap causal pace forecast and adaptive uncertainty
                       </h2>
                       <p {...stylex.attrs(s.bandLead)}>
-                        APEX locked in every forecast on this chart 5 laps before{" "}
+                        Pitwall locked in every forecast on this chart 5 laps before{" "}
                         {b().target_driver_code} ran that lap. The ML-1 model corrects a recursive
                         Kalman pace filter with residual gradient-boosted trees. OnlineACI widens or
                         tightens the shaded 80% band after each lap as track grip shifts.
