@@ -70,19 +70,31 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
   const errors = [];
+  const TECH_STACK_LEAK_RE =
+    /\b(Rust|WASM|WebAssembly|WebGPU|WebGL|Three\.js|Litestar|PyO3|f1_core_sim|f1-core)\b/i;
+
+  const checkNoTechLeaks = async (label) => {
+    const text = await page.evaluate(() => document.body.innerText);
+    const hit = text.match(TECH_STACK_LEAK_RE);
+    if (hit) errors.push(`TECH_LEAK on ${label}: "${hit[0]}"`);
+  };
+
   page.on("pageerror", (err) => errors.push(`PAGEERROR: ${err.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`CONSOLE_ERROR: ${msg.text()}`);
   });
 
-  // 1. Race Strategy (default dark Pit Wall + 3D WebGPU + Rust WASM Sim20 + Nash Duel)
+  // 1. Race Strategy (default dark Pit Wall + 3D CAD Circuit + Sim20 + Nash Duel)
   await page.goto(BASE_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-stage-ready="true"]', { timeout: 15000 });
   await page.waitForSelector("#nash-run-btn", { timeout: 10000 });
   await page.waitForFunction(
-    () => document.body.innerText.includes("RUST/WASM") && document.body.innerText.includes("Stackelberg"),
+    () =>
+      document.body.innerText.includes("SOLVED IN") &&
+      document.body.innerText.toUpperCase().includes("STACKELBERG"),
     { timeout: 15000 },
   );
+  await checkNoTechLeaks("Race Strategy");
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-01-race-strategy.png") });
 
@@ -96,14 +108,17 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes("Clean-Air Garage Release Window"), {
     timeout: 10000,
   });
+  await checkNoTechLeaks("Qualifying Wall");
   await page.waitForTimeout(700);
   await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-03-qualifying.png") });
 
-  // 3. 20Hz Telemetry (3D mini-sector markers + Speed/Throttle/Brake/dt + Corners)
+  // 3. 20Hz Telemetry (3D mini-sector rails + Speed/Throttle/Brake/dt + Corners)
   await page.locator("#tab-telemetry").click();
-  await page.waitForFunction(() => document.body.innerText.includes("20Hz OpenF1 Car Telemetry"), {
-    timeout: 10000,
-  });
+  await page.waitForFunction(
+    () => document.body.innerText.includes("20Hz car telemetry and corner braking diagnostics"),
+    { timeout: 10000 },
+  );
+  await checkNoTechLeaks("20Hz Telemetry");
   await page.waitForTimeout(700);
   await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-04-telemetry.png") });
 
@@ -116,6 +131,7 @@ try {
       document.body.innerText.includes("NEGATIVE_REJECTED"),
     { timeout: 10000 },
   );
+  await checkNoTechLeaks("Model Lab");
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-05-model-lab.png") });
 
@@ -124,18 +140,21 @@ try {
   await page.waitForSelector("#copilot-submit", { timeout: 10000 });
   await page.locator("#copilot-submit").click();
   await page.waitForSelector("#copilot-response", { timeout: 10000 });
+  await checkNoTechLeaks("Live & Copilot");
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-06-live-copilot.png") });
 
   // 6. First-Principles DS/ML Companion — verify interactive labs across modules
   await page.locator("#tab-companion").click();
   await page.waitForSelector("#lab1-toggle-fuel", { timeout: 10000 });
+  await checkNoTechLeaks("Companion Module 01");
   await page.locator("#lab1-toggle-fuel").click();
   await page.locator("#companion-topic-game-theory-crn").click();
   await page.waitForFunction(
     () => document.body.innerText.toUpperCase().includes("STACKELBERG SEQUENTIAL CALL"),
     { timeout: 10000 },
   );
+  await checkNoTechLeaks("Companion Module 05");
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-07-companion-lab.png") });
 

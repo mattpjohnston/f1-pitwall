@@ -12,9 +12,9 @@ export const Route = createRootRoute({
       {
         name: "description",
         content:
-          "F1 Pit-Wall Engineering System: real-time Rust/WASM 20-car Monte Carlo & Nash strategy, 20Hz GPS telemetry, Qualifying traffic optimization, and 86-race holdout-gated ML.",
+          "Formula 1 Pit Wall: live 20-car Monte Carlo and game-theoretic race strategy, Saturday qualifying traffic optimization, 20Hz GPS telemetry, 86-race holdout ML benchmarks, and first-principles interactive labs.",
       },
-      { title: "F1 Pit Wall | f1-core Race Strategy, Qualifying & Telemetry" },
+      { title: "F1 Pit Wall | Race Strategy, Telemetry & Applied ML" },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },

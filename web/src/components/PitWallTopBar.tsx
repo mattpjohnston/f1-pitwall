@@ -44,7 +44,7 @@ const s = stylex.create({
     flexWrap: "wrap",
     justifyContent: "space-between",
     alignItems: "center",
-    gap: "12px",
+    gap: "8px",
   },
   brandWrap: {
     display: "flex",
@@ -71,8 +71,11 @@ const s = stylex.create({
   },
   sub: {
     fontFamily: "var(--font-mono)",
-    fontSize: "11px",
+    fontSize: "10.5px",
     color: tokens.textMuted,
+    "@media (max-width: 1520px)": {
+      display: "none",
+    },
   },
   tablist: {
     display: "flex",
@@ -142,9 +145,9 @@ export function PitWallTopBar(props: PitWallTopBarProps) {
     <header {...stylex.attrs(s.header)}>
       <div {...stylex.attrs(s.inner)}>
         <div {...stylex.attrs(s.brandWrap)}>
-          <span {...stylex.attrs(s.brandBadge)}>F1-CORE</span>
+          <span {...stylex.attrs(s.brandBadge)}>F1</span>
           <span {...stylex.attrs(s.title)}>PIT WALL</span>
-          <span {...stylex.attrs(s.sub)}>Rust/WASM + 86-GP ML</span>
+          <span {...stylex.attrs(s.sub)}>Strategy, Telemetry &amp; 86-GP ML</span>
         </div>
 
         <div role="tablist" aria-label="Pit Wall Workspaces" {...stylex.attrs(s.tablist)}>
@@ -166,8 +169,8 @@ export function PitWallTopBar(props: PitWallTopBarProps) {
           {props.extraControls}
           <span {...stylex.attrs(s.livePill)}>
             {props.liveRaceCount !== null
-              ? `LIVE API · ${props.liveRaceCount} GP`
-              : "WASM LOCAL ENGINE"}
+              ? `LIVE FEED · ${props.liveRaceCount} GP`
+              : "LIVE STRATEGY ENGINE"}
           </span>
           <button
             id="theme-toggle"

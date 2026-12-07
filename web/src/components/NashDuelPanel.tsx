@@ -276,17 +276,19 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
     <section {...stylex.attrs(s.card)} aria-label="Multi-Agent Nash Pit Duel Solver">
       <div {...stylex.attrs(s.head)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>Multi-Agent Nash &amp; Stackelberg Pit-Duel Solver</h2>
+          <h2 {...stylex.attrs(s.title)}>Multi-agent Nash and Stackelberg pit-duel solver</h2>
           <p {...stylex.attrs(s.sub)}>
-            Coupled 20-car ChaCha8 CRN payoff bimatrix solved live in Rust/WASM for Undercut vs.
-            Cover response and 2-Car Constructor-Points Split.
+            Pit stops are a two-player game, not a solo choice: boxing early can undercut a rival on
+            fresh tyres, or drop you into midfield traffic while they overcut. Each cell simulates
+            20 coupled cars using shared random scenarios to find the optimal sequential move
+            (Stackelberg), randomized equilibrium (Mixed Nash), and two-car teammate split.
           </p>
         </div>
         <span {...stylex.attrs(s.badge)}>
           {busy()
-            ? "SOLVING CRN BIMATRIX..."
+            ? "SOLVING PAYOFF MATRIX..."
             : elapsedMs() !== null
-              ? `RUST/WASM ${elapsedMs()!.toFixed(1)} ms`
+              ? `SOLVED IN ${elapsedMs()!.toFixed(0)} ms`
               : "READY"}
         </span>
       </div>

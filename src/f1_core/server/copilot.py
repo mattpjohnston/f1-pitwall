@@ -352,7 +352,7 @@ def run_pitwall_copilot(
             ),
             recommendation_badge=f"BOX L{duel.stackelberg_ego_lap} · {compound}",
             answer=(
-                f"Coupled 20-car CRN Rust game ({req.n_rollouts} rollouts, {dt_ms:.1f} ms): "
+                f"Coupled 20-car strategy simulation ({req.n_rollouts} rollouts, {dt_ms:.1f} ms): "
                 f"If {duel.ego_driver_code} commits to Box Lap {duel.stackelberg_ego_lap} "
                 f"for {compound}, {duel.rival_driver_code}'s best response is Lap "
                 f"{duel.stackelberg_rival_response_lap}, yielding "
@@ -405,7 +405,7 @@ def run_pitwall_copilot(
         headline=f"{ego_car.driver_code} Optimal Pit Window: Lap {curve.best_pit_lap} ({compound})",
         recommendation_badge=f"BOX L{curve.best_pit_lap} · {curve.best_expected_points:.1f} PTS",
         answer=(
-            f"Rust 20-car CRN sweep ({req.n_rollouts} rollouts, {dt_ms:.1f} ms) at "
+            f"20-car Monte Carlo sweep ({req.n_rollouts} rollouts, {dt_ms:.1f} ms) at "
             f"{grid.circuit} L{d_lap}: Best stop for {ego_car.driver_code} is Lap "
             f"{curve.best_pit_lap} onto {compound} (E[Pts]={curve.best_expected_points:.2f}, "
             f"E[Pos]=P{best_opt.expected_finish_pos:.2f}, "

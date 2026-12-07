@@ -318,8 +318,8 @@ export function LiveCopilotPanel(props: LiveCopilotPanelProps) {
       headline: `${b?.target_driver_code ?? "Target"} Pit-Wall Brief: Optimal Box Lap ${best ?? "—"}`,
       recommendation_badge: `BOX L${best ?? "—"} · ${pts.toFixed(1)} PTS`,
       answer: b
-        ? `At ${b.year} ${b.circuit} (Decision Lap ${b.decision_lap}), Rust Sim20 coupled CRN rollouts identify Lap ${best} as optimal (${pts.toFixed(2)} expected pts vs actual stop Lap ${b.actual_pit_lap}). Open the Race Strategy tab to run live multi-agent Nash pit duels in browser WASM or launch the Litestar API server for full tool-calling execution.`
-        : "Select a Grand Prix to run strategy tool calls.",
+        ? `At ${b.year} ${b.circuit} (Decision Lap ${b.decision_lap}), coupled 20-car Monte Carlo simulations identify Lap ${best} as optimal (${pts.toFixed(2)} expected championship points vs actual stop Lap ${b.actual_pit_lap}). Use the Race Strategy tab to explore multi-agent Nash pit duels interactively.`
+        : "Select a Grand Prix to run strategy queries.",
       tool_receipts: [
         {
           tool_name: "local_sim20_regret_curve",
@@ -354,11 +354,11 @@ export function LiveCopilotPanel(props: LiveCopilotPanelProps) {
     <div {...stylex.attrs(s.grid)}>
       <section {...stylex.attrs(s.card)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>Tool-Calling AI Race Strategy Engineer</h2>
+          <h2 {...stylex.attrs(s.title)}>Race strategy engineer copilot</h2>
           <p {...stylex.attrs(s.sub)}>
-            Zero hallucinated numbers: every figure is returned directly from Rust{" "}
-            <code>f1_core_sim</code>, Qualifying Traffic, or 20Hz Telemetry tool calls with full
-            execution receipts.
+            Every figure in the brief is computed directly by the coupled 20-car strategy engine,
+            qualifying traffic optimizer, or 20Hz telemetry comparator, with exact calculation
+            receipts shown below each answer.
           </p>
         </div>
 
@@ -423,10 +423,10 @@ export function LiveCopilotPanel(props: LiveCopilotPanelProps) {
 
       <section {...stylex.attrs(s.card)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>Live / Causal WebSocket Telemetry Feed</h2>
+          <h2 {...stylex.attrs(s.title)}>Live causal telemetry feed</h2>
           <p {...stylex.attrs(s.sub)}>
-            Streams strictly causal lap-by-lap state from Litestar <code>/ws/live</code> (or local
-            deterministic replay when running standalone) directly onto the 3D circuit.
+            Replays lap-by-lap race snapshots strictly in event-completion order so no future pit
+            stops or safety cars ever leak into current-lap strategy probabilities.
           </p>
         </div>
 

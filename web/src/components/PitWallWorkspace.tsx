@@ -287,9 +287,14 @@ export function PitWallWorkspace() {
   onSettled(() => {
     void (async () => {
       try {
-        const [m, liveN] = await Promise.all([fetchManifestBundle(), probeLiveReplayServer()]);
+        const [m, liveN, qb] = await Promise.all([
+          fetchManifestBundle(),
+          probeLiveReplayServer(),
+          fetchQualifyingBundle("2025_sakhir").catch(() => null),
+        ]);
         setManifest(m);
         setLiveRaceCount(liveN);
+        if (qb) setQualiBundle(qb);
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : String(err));
       }
@@ -409,9 +414,9 @@ export function PitWallWorkspace() {
           </div>
         </Show>
 
-        {/* Persistent Photorealistic 3D WebGPU Track Stage */}
+        {/* Persistent 3D Pit-Wall Circuit Telemetry Stage */}
         <Show when={activeMode() !== "companion"}>
-          <section {...stylex.attrs(s.stageCard)} aria-label="3D WebGPU Pit-Wall Track Stage">
+          <section {...stylex.attrs(s.stageCard)} aria-label="3D Pit-Wall Circuit Telemetry Stage">
             <div {...stylex.attrs(s.toolbar)}>
               <div {...stylex.attrs(s.ctrlGroup)}>
                 <button
@@ -497,6 +502,9 @@ export function PitWallWorkspace() {
               rejoinDelayS={rejoinDelayS()}
               isLightTheme={isLightTheme()}
               overlayMode={stageOverlayMode()}
+              gpsSpline={
+                stageSlug() === qualiBundle()?.slug ? qualiBundle()?.gps_spline : undefined
+              }
               rivalBubbles={qualiBundle()?.release_window.rival_bubbles}
               miniSectors={qualiBundle()?.telemetry_comparison?.mini_sectors}
               telemetryCursorNorm={telemetryCursorNorm()}
@@ -517,11 +525,13 @@ export function PitWallWorkspace() {
                     <div {...stylex.attrs(s.cardHead)}>
                       <div>
                         <h1 {...stylex.attrs(s.cardTitle)}>
-                          {b().year} {b().circuit} · Causal Timing Tower (Lap {lapNumber()})
+                          {b().year} {b().circuit} — Live causal timing tower (Lap {lapNumber()})
                         </h1>
                         <p {...stylex.attrs(s.cardSub)}>
-                          Virtual pit-corrected positions, M1-v2 Kalman deg slope, PM2 next-lap pit
-                          odds, and ML-1 h=5 conformal interval.
+                          Compares road order (Pos) against pit-equalized virtual order (Virt).
+                          Deg/L tracks live tyre wear per lap (M1-v2 Kalman filter), PM2 estimates
+                          next-lap pit odds, and ML-1 forecasts lap time 5 laps ahead with an 80%
+                          uncertainty band.
                         </p>
                       </div>
                       <div {...stylex.attrs(s.ctrlGroup)}>
@@ -614,11 +624,12 @@ export function PitWallWorkspace() {
                     <div {...stylex.attrs(s.cardHead)}>
                       <div>
                         <h2 {...stylex.attrs(s.cardTitle)}>
-                          Ex-Ante ML-1 vs M1-v2 Pace &amp; OnlineACI 80% Band
+                          Forecast vs actual pace (5 laps ahead, 80% confidence band)
                         </h2>
                         <p {...stylex.attrs(s.cardSub)}>
-                          Strictly causal h=5 forecasts issued 5 laps ahead vs observed FIA lap
-                          times for {b().target_driver_code}.
+                          Every forecast was issued strictly 5 laps before the lap occurred for{" "}
+                          {b().target_driver_code}. The OnlineACI uncertainty band widens or narrows
+                          automatically when tyre wear or rain shifts, targeting 80% real coverage.
                         </p>
                       </div>
                       <button
@@ -637,7 +648,7 @@ export function PitWallWorkspace() {
                   </section>
                 </div>
 
-                {/* Live Rust/WASM 20-Car Monte Carlo Pit Window + Joint Strategy Sweep */}
+                {/* Coupled 20-Car Monte Carlo Pit Window + Joint Strategy Sweep */}
                 <LiveWasmSandbox
                   grid={b().sim_grid}
                   defaultDriverNumber={b().target_driver_number}
@@ -650,7 +661,7 @@ export function PitWallWorkspace() {
                   }}
                 />
 
-                {/* Multi-Agent Rust/WASM Nash / Stackelberg / Teammate Split Pit-Duel Solver */}
+                {/* Multi-Agent Nash / Stackelberg / Teammate Split Pit-Duel Solver */}
                 <NashDuelPanel grid={b().sim_grid} defaultEgoNumber={b().target_driver_number} />
               </>
             )}
@@ -683,11 +694,13 @@ export function PitWallWorkspace() {
             <div {...stylex.attrs(s.cardHead)}>
               <div>
                 <h1 {...stylex.attrs(s.cardTitle)}>
-                  86-Race Out-of-Sample Promotion Gate (Train 2023–2024 → Unseen 2025 &amp; 2026)
+                  86-race out-of-sample model benchmarks (2023–2024 train to unseen 2025 &amp; 2026)
                 </h1>
                 <p {...stylex.attrs(s.cardSub)}>
-                  Every ML candidate is strictly gated against its classical DS baseline on unseen
-                  seasons. Models that fail out-of-sample stay honestly rejected.
+                  Every machine learning model is evaluated on future seasons it never trained on,
+                  including the 2026 regulation reset. When a simpler statistical baseline beats ML
+                  out of sample (such as Safety Cars or blocked traffic delay), the ML candidate
+                  stays honestly rejected.
                 </p>
               </div>
               <div {...stylex.attrs(s.ctrlGroup)}>
@@ -695,7 +708,7 @@ export function PitWallWorkspace() {
                   {(m) => (
                     <span {...stylex.attrs(s.monoBadge)}>
                       {m().n_races_train} Train · {m().n_races_2025} Holdout 2025 ·{" "}
-                      {m().n_races_2026} RegShift 2026 · Rust 1000mc{" "}
+                      {m().n_races_2026} RegShift 2026 · 1,000-race sim{" "}
                       {m().sim20_1000_rollouts_median_ms}ms
                     </span>
                   )}

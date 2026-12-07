@@ -200,12 +200,12 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
     <div style={{ display: "flex", "flex-direction": "column", gap: "16px" }}>
       <div {...stylex.attrs(s.head)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>
-            Saturday Qualifying Intelligence &amp; Traffic Optimizer
-          </h2>
+          <h2 {...stylex.attrs(s.title)}>Saturday qualifying intelligence and traffic optimizer</h2>
           <p {...stylex.attrs(s.sub)}>
-            Real OpenF1 Q1/Q2/Q3 timing, 103%-filtered within-driver Huber track evolution, and
-            kinematic clean-air garage release windows.
+            Releasing too early misses late-session track grip; releasing too late risks dirty air
+            or impeding behind slower cool-down cars. This panel fits within-driver Huber track
+            evolution (removing Q1-to-Q3 survivorship bias), scores every 4-second garage release
+            slot across active rivals, and forecasts Q1/Q2/Q3 cut-off probabilities.
           </p>
         </div>
         <div {...stylex.attrs(s.pillRow)}>

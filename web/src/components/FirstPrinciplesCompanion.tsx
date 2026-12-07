@@ -45,28 +45,29 @@ const TOPICS: readonly TopicMeta[] = [
     id: "signal-causality",
     number: "01",
     title: "Causal telemetry and signal decomposition",
-    modelRef: "core/events.py · ingest/schemas.py",
+    modelRef: "Fuel burn, outliers, and causal filtering",
     summary: "Separate tyre wear from fuel burn, Safety Cars, and pit spikes without look-ahead.",
   },
   {
     id: "kalman-state",
     number: "02",
     title: "Online Bayesian state-space filtering",
-    modelRef: "models/pace_bayes.py (M1-v2)",
+    modelRef: "M1-v2 team-clustered Kalman filter",
     summary: "Track live pace and degradation slope lap by lap with exponential forgetting.",
   },
   {
     id: "conformal-pace",
     number: "03",
     title: "Residual boosting, OnlineACI, and CQR",
-    modelRef: "models/pace_hybrid.py · pace_cqr.py",
-    summary: "Why residual GBDT + conformal bounds beat neural MLPs across 86 Grand Prix.",
+    modelRef: "ML-1 Hybrid, ML-6 CQR vs rejected ML-7 MLP",
+    summary:
+      "Why residual boosted trees and conformal bounds beat neural MLPs across 86 Grand Prix.",
   },
   {
     id: "survival-cliff",
     number: "04",
     title: "Discrete-time survival and hazard gates",
-    modelRef: "models/survival_cliff.py · sc_hazard.py",
+    modelRef: "ML-5 CLIFF-GBDT vs SCB1 Safety Car prior",
     summary:
       "Why CLIFF-GBDT passed on tyre cliffs while SCB1 classical prior beat ML-4 on Safety Cars.",
   },
@@ -74,14 +75,14 @@ const TOPICS: readonly TopicMeta[] = [
     id: "game-theory-crn",
     number: "05",
     title: "CRN Monte Carlo, Stackelberg, and Nash duels",
-    modelRef: "crates/f1-core-sim/src/sim.rs",
+    modelRef: "Sim20 coupled strategy and game theory",
     summary: "Variance reduction with Common Random Numbers and 2-car undercut equilibrium.",
   },
   {
     id: "quali-econometrics",
     number: "06",
     title: "Fixed-effects track evolution and traffic geometry",
-    modelRef: "models/qualifying.py",
+    modelRef: "Huber fixed effects and ring-phase gaps",
     summary:
       "Remove Q1-to-Q3 survivorship bias with within-driver Huber regression and ring-phase gaps.",
   },
@@ -953,9 +954,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
             <p {...stylex.attrs(s.prose)}>
               Evaluating candidate pit Lap 13 against Lap 15 with independent random draws requires
               thousands of extra simulations because random Safety Car timing swamps the 0.4-second
-              undercut difference. Our Rust simulator draws one shared ChaCha8 random tensor (Common
-              Random Numbers) across every candidate strategy so the variance of the difference
-              collapses by 2 Cov(X, Y).
+              undercut difference. Our 20-car strategy engine draws one shared ChaCha8 random stream
+              (Common Random Numbers) across every candidate strategy so the variance of the
+              difference collapses by 2 Cov(X, Y).
             </p>
             <div {...stylex.attrs(s.formulaBox)}>
               CRN Variance: Var(U(L13) - U(L15)) = Var(U_13) + Var(U_15) - 2 Cov(U_13, U_15)

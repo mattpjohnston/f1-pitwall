@@ -168,10 +168,12 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
     <div style={{ display: "flex", "flex-direction": "column", gap: "16px" }}>
       <div {...stylex.attrs(s.head)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>20Hz OpenF1 Car Telemetry &amp; Braking Diagnostics</h2>
+          <h2 {...stylex.attrs(s.title)}>20Hz car telemetry and corner braking diagnostics</h2>
           <p {...stylex.attrs(s.sub)}>
-            Distance-aligned speed, throttle, brake, gear, DRS, and cumulative Δt(s) traces synced
-            live to the 3D circuit mini-sector ribbon.
+            Aligns the top two qualifying laps by distance around the circuit so you can see exactly
+            where lap time is won or lost: later braking points (m), higher minimum apex speed
+            (kph), earlier throttle pickup, and straight-line DRS delta. Hover the chart to sweep
+            the gold beacon along the 3D circuit above.
           </p>
         </div>
         <div {...stylex.attrs(s.pillRow)}>
