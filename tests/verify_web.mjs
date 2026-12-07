@@ -18,12 +18,20 @@ function loadPlaywright() {
       // try next
     }
   }
-  const cacheLinks = path.join(os.homedir(), "Library", "Caches", "ms-playwright", ".links");
-  if (fs.existsSync(cacheLinks)) {
+  const linkDirs = [
+    path.join(os.homedir(), "Library", "Caches", "ms-playwright", ".links"),
+    path.join(os.homedir(), ".cache", "ms-playwright", ".links"),
+  ];
+  for (const cacheLinks of linkDirs) {
+    if (!fs.existsSync(cacheLinks)) continue;
     for (const entry of fs.readdirSync(cacheLinks)) {
       const target = fs.readFileSync(path.join(cacheLinks, entry), "utf8").trim();
       if (target && fs.existsSync(target)) {
-        return require(target);
+        try {
+          return require(target);
+        } catch {
+          // try next linked playwright installation
+        }
       }
     }
   }
@@ -33,9 +41,7 @@ function loadPlaywright() {
 const { chromium } = loadPlaywright();
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
-const SHOT_DIR =
-  process.env.SHOT_DIR ||
-  "/Users/matt/.gemini/antigravity-cli/brain/349af5bd-b927-4f7e-b449-619d34b268f0";
+const SHOT_DIR = process.env.SHOT_DIR || path.join(REPO_ROOT, "outputs", "screenshots");
 mkdirSync(SHOT_DIR, { recursive: true });
 
 const PORT = 4321;
