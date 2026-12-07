@@ -127,7 +127,9 @@ const s = stylex.create({
 });
 
 function QualifyingStudioPage() {
-  const [stageMode, setStageMode] = createSignal<"telemetry" | "qualifying">("telemetry");
+  const [stageMode, setStageMode] = createSignal<"telemetry" | "qualifying">(
+    "telemetry",
+  );
   const [camMode, setCamMode] = createSignal<CameraMode>("3d");
   const [cursorNorm, setCursorNorm] = createSignal<number | null>(0.34);
 
@@ -139,7 +141,10 @@ function QualifyingStudioPage() {
     <div {...stylex.attrs(s.page, isLightTheme() && lightTheme)}>
       <AppShellNav activeRoute="qualifying" />
 
-      <section {...stylex.attrs(s.heroBand)} aria-label="3D Qualifying and 20Hz Mini-Sector Stage">
+      <section
+        {...stylex.attrs(s.heroBand)}
+        aria-label="3D Qualifying and 20Hz Mini-Sector Stage"
+      >
         <TrackWebGPUStage
           trackSlug={selectedQualiSlug()}
           frame={null}
@@ -175,7 +180,10 @@ function QualifyingStudioPage() {
             <button
               type="button"
               id="quali-mode-telemetry"
-              {...stylex.attrs(s.pill, stageMode() === "telemetry" && s.pillActive)}
+              {...stylex.attrs(
+                s.pill,
+                stageMode() === "telemetry" && s.pillActive,
+              )}
               onClick={() => setStageMode("telemetry")}
             >
               24 mini-sectors
@@ -183,21 +191,30 @@ function QualifyingStudioPage() {
             <button
               type="button"
               id="quali-mode-traffic"
-              {...stylex.attrs(s.pill, stageMode() === "qualifying" && s.pillActive)}
+              {...stylex.attrs(
+                s.pill,
+                stageMode() === "qualifying" && s.pillActive,
+              )}
               onClick={() => setStageMode("qualifying")}
             >
               Q3 traffic
             </button>
             <button
               type="button"
-              {...stylex.attrs(s.pill, selectedQualiSlug() === "2025_sakhir" && s.pillActive)}
+              {...stylex.attrs(
+                s.pill,
+                selectedQualiSlug() === "2025_sakhir" && s.pillActive,
+              )}
               onClick={() => void loadQualiSlug("2025_sakhir")}
             >
               Sakhir
             </button>
             <button
               type="button"
-              {...stylex.attrs(s.pill, selectedQualiSlug() === "2025_silverstone" && s.pillActive)}
+              {...stylex.attrs(
+                s.pill,
+                selectedQualiSlug() === "2025_silverstone" && s.pillActive,
+              )}
               onClick={() => void loadQualiSlug("2025_silverstone")}
             >
               Silverstone
@@ -233,12 +250,23 @@ function QualifyingStudioPage() {
 
         <div {...stylex.attrs(s.footerCallout)}>
           <div>
-            <strong style={{ "font-family": "var(--font-display)", "font-size": "17px" }}>
+            <strong
+              style={{
+                "font-family": "var(--font-display)",
+                "font-size": "17px",
+              }}
+            >
               Why Q1-to-Q3 session averages overstate track evolution
             </strong>
-            <p style={{ margin: "4px 0 0", color: "#9298a6", "font-size": "14px" }}>
-              See how within-driver Huber fixed effects separate track grip gains from Q1 and Q2
-              elimination bias.
+            <p
+              style={{
+                margin: "4px 0 0",
+                color: "#9298a6",
+                "font-size": "14px",
+              }}
+            >
+              See how within-driver Huber fixed effects separate track grip
+              gains from Q1 and Q2 elimination bias.
             </p>
           </div>
           <Link to="/learn" {...stylex.attrs(s.linkBtn)}>

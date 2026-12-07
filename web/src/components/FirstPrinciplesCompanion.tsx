@@ -79,10 +79,14 @@ const CHAPTERS: readonly ChapterEssay[] = [
     equationLines:
       "y_raw(t)   = alpha_car + beta_wear * age(t) - 0.06 * lap(t) + wake(gap) + eps(t)\ny_clean(t) = y_raw(t)  + 0.06 * (lap(t) - lap_ref)   [filtered to green, non-pit laps]",
     symbolLegend: [
-      { sym: "alpha_car", meaning: "Fresh-tyre baseline pace of car and driver on that compound." },
+      {
+        sym: "alpha_car",
+        meaning: "Fresh-tyre baseline pace of car and driver on that compound.",
+      },
       {
         sym: "beta_wear",
-        meaning: "Tyre degradation slope in seconds lost per lap of rubber age.",
+        meaning:
+          "Tyre degradation slope in seconds lost per lap of rubber age.",
       },
       {
         sym: "-0.06 * lap(t)",
@@ -125,16 +129,22 @@ const CHAPTERS: readonly ChapterEssay[] = [
     symbolLegend: [
       {
         sym: "x_t",
-        meaning: "Hidden 2D state holding car baseline pace and degradation slope in s/lap.",
+        meaning:
+          "Hidden 2D state holding car baseline pace and degradation slope in s/lap.",
       },
       {
         sym: "R",
-        meaning: "Lap-to-lap observation noise variance, higher during traffic or wind.",
+        meaning:
+          "Lap-to-lap observation noise variance, higher during traffic or wind.",
       },
-      { sym: "Q", meaning: "Process drift allowing pace to wander over a stint." },
+      {
+        sym: "Q",
+        meaning: "Process drift allowing pace to wander over a stint.",
+      },
       {
         sym: "lambda",
-        meaning: "Forgetting factor at 0.95 so the filter adapts on new 2026 tracks.",
+        meaning:
+          "Forgetting factor at 0.95 so the filter adapts on new 2026 tracks.",
       },
     ],
     verdict:
@@ -144,7 +154,8 @@ const CHAPTERS: readonly ChapterEssay[] = [
     id: "conformal-pace",
     num: "03",
     shortTitle: "Residual ML and ACI",
-    title: "Residual gradient boosting, OnlineACI, and why a neural net lost on 86 races",
+    title:
+      "Residual gradient boosting, OnlineACI, and why a neural net lost on 86 races",
     subtitle:
       "Combining a state-space filter with residual trees and adaptive conformal prediction beats end-to-end neural networks on tabular telemetry.",
     puzzle:
@@ -167,15 +178,23 @@ const CHAPTERS: readonly ChapterEssay[] = [
     equationLines:
       "Forecast:   y_hat(t+h) = y_Kalman(t+h) + f_GBDT(x_t)\nOnlineACI:  q_(t+1)    = clip( q_t + (gamma / h) * (miss_t - alpha), 0.55, 3.5 )\nCQR (ML-6): C_t        = [ y_Kalman + q_0.10(x_t) - m_t,  y_Kalman + q_0.90(x_t) + m_t ]",
     symbolLegend: [
-      { sym: "f_GBDT(x_t)", meaning: "Shallow boosted-tree correction to the Kalman baseline." },
-      { sym: "alpha", meaning: "Target miscoverage rate, where 0.20 targets 80% coverage." },
+      {
+        sym: "f_GBDT(x_t)",
+        meaning: "Shallow boosted-tree correction to the Kalman baseline.",
+      },
+      {
+        sym: "alpha",
+        meaning: "Target miscoverage rate, where 0.20 targets 80% coverage.",
+      },
       {
         sym: "miss_t",
-        meaning: "1 if the resolved lap fell outside the forecast band, 0 if inside.",
+        meaning:
+          "1 if the resolved lap fell outside the forecast band, 0 if inside.",
       },
       {
         sym: "Winkler80",
-        meaning: "Proper interval score penalizing both wide bands and missed laps.",
+        meaning:
+          "Proper interval score penalizing both wide bands and missed laps.",
       },
     ],
     verdict:
@@ -185,7 +204,8 @@ const CHAPTERS: readonly ChapterEssay[] = [
     id: "survival-cliff",
     num: "04",
     shortTitle: "Survival and hazards",
-    title: "Right-censoring and why ML works on tyre cliffs but fails on Safety Cars",
+    title:
+      "Right-censoring and why ML works on tyre cliffs but fails on Safety Cars",
     subtitle:
       "The same discrete-time survival framework explains why ML-5 gradient boosting beat the baseline on tyre cliffs while ML-4 lost on Safety Cars.",
     puzzle:
@@ -214,11 +234,13 @@ const CHAPTERS: readonly ChapterEssay[] = [
       },
       {
         sym: "S(t)",
-        meaning: "Probability a tyre survives to stint lap t without losing 0.65s or more.",
+        meaning:
+          "Probability a tyre survives to stint lap t without losing 0.65s or more.",
       },
       {
         sym: "PR-AUC",
-        meaning: "Precision-Recall area, suited to events occurring on fewer than 15% of laps.",
+        meaning:
+          "Precision-Recall area, suited to events occurring on fewer than 15% of laps.",
       },
       {
         sym: "LogLoss",
@@ -257,16 +279,21 @@ const CHAPTERS: readonly ChapterEssay[] = [
     symbolLegend: [
       {
         sym: "Cov(U_13, U_15)",
-        meaning: "Positive covariance created by reusing identical random draws.",
+        meaning:
+          "Positive covariance created by reusing identical random draws.",
       },
       {
         sym: "argmax_j U_rival",
         meaning: "Rival's best-response pit lap after seeing your choice i.",
       },
-      { sym: "R_t(a)", meaning: "Cumulative counterfactual regret of not playing action a." },
+      {
+        sym: "R_t(a)",
+        meaning: "Cumulative counterfactual regret of not playing action a.",
+      },
       {
         sym: "U_ego + U_rival",
-        meaning: "Constructor-points objective used to coordinate two teammates.",
+        meaning:
+          "Constructor-points objective used to coordinate two teammates.",
       },
     ],
     verdict:
@@ -301,16 +328,22 @@ const CHAPTERS: readonly ChapterEssay[] = [
     symbolLegend: [
       {
         sym: "beta_evo",
-        meaning: "Track evolution grip gain in seconds per minute; negative means faster.",
+        meaning:
+          "Track evolution grip gain in seconds per minute; negative means faster.",
       },
       {
         sym: "103% filter",
-        meaning: "Drops cool-down and aborted laps that would skew the Huber slope.",
+        meaning:
+          "Drops cool-down and aborted laps that would skew the Huber slope.",
       },
-      { sym: "phi(t)", meaning: "Normalized lap phase around the closed GPS loop in [0, 1)." },
+      {
+        sym: "phi(t)",
+        meaning: "Normalized lap phase around the closed GPS loop in [0, 1).",
+      },
       {
         sym: "T_ref",
-        meaning: "Reference flying-lap duration converting phase gap into seconds ahead.",
+        meaning:
+          "Reference flying-lap duration converting phase gap into seconds ahead.",
       },
     ],
     verdict:
@@ -637,7 +670,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
   const [aciGamma, setAciGamma] = createSignal(0.04);
 
   // Interactive Lab 4: Tyre Cliff Survival
-  const [survCompound, setSurvCompound] = createSignal<"SOFT" | "MEDIUM" | "HARD">("SOFT");
+  const [survCompound, setSurvCompound] = createSignal<
+    "SOFT" | "MEDIUM" | "HARD"
+  >("SOFT");
   const [survTemp, setSurvTemp] = createSignal(34);
   const [survDeg, setSurvDeg] = createSignal(0.11);
 
@@ -649,7 +684,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
   // Interactive Lab 6: Qualifying Gap Threshold
   const [gapThresholdS, setGapThresholdS] = createSignal(3.0);
 
-  const chapter = createMemo(() => CHAPTERS.find((c) => c.id === props.activeTopic) ?? CHAPTERS[0]);
+  const chapter = createMemo(
+    () => CHAPTERS.find((c) => c.id === props.activeTopic) ?? CHAPTERS[0],
+  );
   const chapterIndex = createMemo(() =>
     Math.max(
       0,
@@ -678,7 +715,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
     let current: typeof scored = [];
     for (const pt of scored) {
       const prev = current[current.length - 1];
-      if (!prev || (pt.compound === prev.compound && pt.target_lap - prev.target_lap <= 2)) {
+      if (
+        !prev ||
+        (pt.compound === prev.compound && pt.target_lap - prev.target_lap <= 2)
+      ) {
         current.push(pt);
       } else {
         stints.push(current);
@@ -686,7 +726,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
       }
     }
     if (current.length > 0) stints.push(current);
-    const best = stints.reduce((a, b) => (b.length > a.length ? b : a), stints[0]);
+    const best = stints.reduce(
+      (a, b) => (b.length > a.length ? b : a),
+      stints[0],
+    );
     const spikeIdx = Math.max(2, Math.floor(best.length / 2));
     return {
       compound: best[0]?.compound ?? "MEDIUM",
@@ -698,7 +741,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
     };
   });
 
-  const signalPoints = createMemo<SignalPoint[]>(() => activeStintMeta().points);
+  const signalPoints = createMemo<SignalPoint[]>(
+    () => activeStintMeta().points,
+  );
 
   const lab1Res = createMemo(() =>
     fitSignalRegression(signalPoints(), {
@@ -712,7 +757,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
   const kalmanSeries = createMemo(() => {
     const scored = props.bundle?.scored_target_h5 ?? [];
     if (scored.length >= 6) {
-      return scored.map((pt) => ({ lap: pt.target_lap, lapS: pt.actual_lap_s }));
+      return scored.map((pt) => ({
+        lap: pt.target_lap,
+        lapS: pt.actual_lap_s,
+      }));
     }
     return Array.from({ length: 18 }, (_, i) => ({
       lap: i + 1,
@@ -752,7 +800,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
   );
 
   const lab6Res = createMemo(() =>
-    evaluateTrafficGapWindow(props.qualiBundle?.release_window.slots ?? [], gapThresholdS()),
+    evaluateTrafficGapWindow(
+      props.qualiBundle?.release_window.slots ?? [],
+      gapThresholdS(),
+    ),
   );
 
   createEffect(
@@ -772,7 +823,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               type="button"
               id={`companion-topic-${ch.id}`}
               aria-pressed={props.activeTopic === ch.id ? "true" : "false"}
-              {...stylex.attrs(s.chapBtn, props.activeTopic === ch.id && s.chapBtnActive)}
+              {...stylex.attrs(
+                s.chapBtn,
+                props.activeTopic === ch.id && s.chapBtnActive,
+              )}
               onClick={() => props.onSelectTopic(ch.id)}
             >
               <span {...stylex.attrs(s.chapNum)}>CHAPTER {ch.num}</span>
@@ -787,7 +841,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
         <article {...stylex.attrs(s.essayCol)}>
           <div>
             <h1 {...stylex.attrs(s.essayTitle)}>{chapter().title}</h1>
-            <p {...stylex.attrs(s.essaySubtitle)} style={{ "margin-top": "12px" }}>
+            <p
+              {...stylex.attrs(s.essaySubtitle)}
+              style={{ "margin-top": "12px" }}
+            >
               {chapter().subtitle}
             </p>
           </div>
@@ -806,8 +863,16 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
             )}
           </For>
 
-          <section {...stylex.attrs(s.equationCard)} aria-label="Mathematical formulation">
-            <strong style={{ "font-family": "var(--font-display)", "font-size": "15px" }}>
+          <section
+            {...stylex.attrs(s.equationCard)}
+            aria-label="Mathematical formulation"
+          >
+            <strong
+              style={{
+                "font-family": "var(--font-display)",
+                "font-size": "15px",
+              }}
+            >
               {chapter().equationTitle}
             </strong>
             <pre {...stylex.attrs(s.eqPre)}>{chapter().equationLines}</pre>
@@ -815,8 +880,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               <For each={chapter().symbolLegend}>
                 {(item) => (
                   <div {...stylex.attrs(s.symRow)}>
-                    <code style={{ color: "#f5f6f8", "font-weight": "600" }}>{item.sym}</code>:{" "}
-                    {item.meaning}
+                    <code style={{ color: "#f5f6f8", "font-weight": "600" }}>
+                      {item.sym}
+                    </code>
+                    : {item.meaning}
                   </div>
                 )}
               </For>
@@ -855,14 +922,20 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
         </article>
 
         {/* Sticky Interactive Workbench Paired 1:1 with Active Chapter */}
-        <aside {...stylex.attrs(s.labCol)} aria-label="Interactive proof workbench">
+        <aside
+          {...stylex.attrs(s.labCol)}
+          aria-label="Interactive proof workbench"
+        >
           <Show when={props.activeTopic === "signal-causality"}>
             <div>
-              <h2 {...stylex.attrs(s.labTitle)}>Live lab: remove fuel burn and spikes</h2>
+              <h2 {...stylex.attrs(s.labTitle)}>
+                Live lab: remove fuel burn and spikes
+              </h2>
               <p {...stylex.attrs(s.labSub)}>
-                Toggle fuel normalization and anomaly masking on {props.bundle?.year ?? 2025}{" "}
-                {props.bundle?.circuit ?? "Sakhir"} laps to see the regression slope shift when fuel
-                confounding is removed.
+                Toggle fuel normalization and anomaly masking on{" "}
+                {props.bundle?.year ?? 2025} {props.bundle?.circuit ?? "Sakhir"}{" "}
+                laps to see the regression slope shift when fuel confounding is
+                removed.
               </p>
             </div>
             <div {...stylex.attrs(s.controlsStack)}>
@@ -870,7 +943,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 <button
                   type="button"
                   id="lab1-toggle-anomalies"
-                  {...stylex.attrs(s.toggleBtn, excludeAnomalies() && s.toggleBtnOn)}
+                  {...stylex.attrs(
+                    s.toggleBtn,
+                    excludeAnomalies() && s.toggleBtnOn,
+                  )}
                   onClick={() => setExcludeAnomalies((v) => !v)}
                 >
                   {excludeAnomalies()
@@ -883,7 +959,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                   {...stylex.attrs(s.toggleBtn, applyFuel() && s.toggleBtnOn)}
                   onClick={() => setApplyFuel((v) => !v)}
                 >
-                  {applyFuel() ? "Fuel burn (-0.06s/L): ON" : "Fuel burn (-0.06s/L): OFF"}
+                  {applyFuel()
+                    ? "Fuel burn (-0.06s/L): ON"
+                    : "Fuel burn (-0.06s/L): OFF"}
                 </button>
               </div>
               <label {...stylex.attrs(s.sliderLbl)}>
@@ -908,7 +986,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Fit R-squared</div>
-                <div {...stylex.attrs(s.kpiVal)}>{(lab1Res().rSquared * 100).toFixed(1)}%</div>
+                <div {...stylex.attrs(s.kpiVal)}>
+                  {(lab1Res().rSquared * 100).toFixed(1)}%
+                </div>
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Kept / masked laps</div>
@@ -924,7 +1004,14 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               role="img"
               aria-label="Signal decomposition plot"
             >
-              <rect x="28" y="10" width="496" height="170" fill="rgba(255,255,255,0.03)" rx="6" />
+              <rect
+                x="28"
+                y="10"
+                width="496"
+                height="170"
+                fill="rgba(255,255,255,0.03)"
+                rx="6"
+              />
               {(() => {
                 const pts = lab1Res().usedPoints;
                 if (pts.length < 2) return null;
@@ -932,8 +1019,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 const maxX = Math.max(...pts.map((p) => p.lap), minX + 1);
                 const minY = Math.min(...pts.map((p) => p.y)) - 0.4;
                 const maxY = Math.max(...pts.map((p) => p.y)) + 0.4;
-                const sx = (x: number) => 42 + ((x - minX) / (maxX - minX)) * 468;
-                const sy = (y: number) => 170 - ((y - minY) / Math.max(maxY - minY, 0.2)) * 148;
+                const sx = (x: number) =>
+                  42 + ((x - minX) / (maxX - minX)) * 468;
+                const sy = (y: number) =>
+                  170 - ((y - minY) / Math.max(maxY - minY, 0.2)) * 148;
                 const y0 = lab1Res().interceptS + lab1Res().slopeSPerLap * minX;
                 const y1 = lab1Res().interceptS + lab1Res().slopeSPerLap * maxX;
                 return (
@@ -947,25 +1036,42 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                       stroke-width="2.4"
                     />
                     <For each={pts}>
-                      {(pt) => <circle cx={sx(pt.lap)} cy={sy(pt.y)} r="4" fill="#38bdf8" />}
+                      {(pt) => (
+                        <circle
+                          cx={sx(pt.lap)}
+                          cy={sy(pt.y)}
+                          r="4"
+                          fill="#38bdf8"
+                        />
+                      )}
                     </For>
                   </>
                 );
               })()}
-              <text x="34" y="198" fill="#9298a6" font-size="10.5" font-family="monospace">
-                {activeStintMeta().compound} stint, Laps {signalPoints()[0]?.lap ?? 1} to{" "}
-                {signalPoints()[signalPoints().length - 1]?.lap ?? 18} · Orange line: fitted wear
-                slope
+              <text
+                x="34"
+                y="198"
+                fill="#9298a6"
+                font-size="10.5"
+                font-family="monospace"
+              >
+                {activeStintMeta().compound} stint, Laps{" "}
+                {signalPoints()[0]?.lap ?? 1} to{" "}
+                {signalPoints()[signalPoints().length - 1]?.lap ?? 18} · Orange
+                line: fitted wear slope
               </text>
             </svg>
           </Show>
 
           <Show when={props.activeTopic === "kalman-state"}>
             <div>
-              <h2 {...stylex.attrs(s.labTitle)}>Live lab: tune Kalman R, Q, and lambda</h2>
+              <h2 {...stylex.attrs(s.labTitle)}>
+                Live lab: tune Kalman R, Q, and lambda
+              </h2>
               <p {...stylex.attrs(s.labSub)}>
-                Raise observation noise R to weight single-lap spikes less, or lower forgetting
-                lambda to adapt faster to sudden tyre drop-offs.
+                Raise observation noise R to weight single-lap spikes less, or
+                lower forgetting lambda to adapt faster to sudden tyre
+                drop-offs.
               </p>
             </div>
             <div {...stylex.attrs(s.controlsStack)}>
@@ -1008,25 +1114,37 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 const steps = lab2Res();
                 const last = steps[steps.length - 1];
                 const rmse = Math.sqrt(
-                  steps.reduce((acc, st) => acc + st.innovationS * st.innovationS, 0) /
-                    steps.length,
+                  steps.reduce(
+                    (acc, st) => acc + st.innovationS * st.innovationS,
+                    0,
+                  ) / steps.length,
                 );
                 const minX = steps[0].lap;
                 const maxX = Math.max(steps[steps.length - 1].lap, minX + 1);
-                const allY = steps.flatMap((st) => [st.observedS, st.posteriorPaceS]);
+                const allY = steps.flatMap((st) => [
+                  st.observedS,
+                  st.posteriorPaceS,
+                ]);
                 const minY = Math.min(...allY) - 0.3;
                 const maxY = Math.max(...allY) + 0.3;
-                const sx = (x: number) => 40 + ((x - minX) / (maxX - minX)) * 472;
-                const sy = (y: number) => 170 - ((y - minY) / Math.max(maxY - minY, 0.2)) * 148;
+                const sx = (x: number) =>
+                  40 + ((x - minX) / (maxX - minX)) * 472;
+                const sy = (y: number) =>
+                  170 - ((y - minY) / Math.max(maxY - minY, 0.2)) * 148;
                 const line = steps
-                  .map((st) => `${sx(st.lap).toFixed(1)},${sy(st.posteriorPaceS).toFixed(1)}`)
+                  .map(
+                    (st) =>
+                      `${sx(st.lap).toFixed(1)},${sy(st.posteriorPaceS).toFixed(1)}`,
+                  )
                   .join(" ");
                 return (
                   <>
                     <div {...stylex.attrs(s.kpiStrip)}>
                       <div>
                         <div {...stylex.attrs(s.kpiLbl)}>1-step RMSE</div>
-                        <div {...stylex.attrs(s.kpiVal)}>{rmse.toFixed(3)} s</div>
+                        <div {...stylex.attrs(s.kpiVal)}>
+                          {rmse.toFixed(3)} s
+                        </div>
                       </div>
                       <div>
                         <div {...stylex.attrs(s.kpiLbl)}>Posterior slope</div>
@@ -1037,7 +1155,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                       </div>
                       <div>
                         <div {...stylex.attrs(s.kpiLbl)}>80% band width</div>
-                        <div {...stylex.attrs(s.kpiVal)}>±{last.bandHalfWidthS.toFixed(2)} s</div>
+                        <div {...stylex.attrs(s.kpiVal)}>
+                          ±{last.bandHalfWidthS.toFixed(2)} s
+                        </div>
                       </div>
                     </div>
                     <svg
@@ -1055,7 +1175,12 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                         fill="rgba(255,255,255,0.03)"
                         rx="6"
                       />
-                      <polyline fill="none" stroke="#00d084" stroke-width="2.4" points={line} />
+                      <polyline
+                        fill="none"
+                        stroke="#00d084"
+                        stroke-width="2.4"
+                        points={line}
+                      />
                       <For each={steps}>
                         {(st) => (
                           <circle
@@ -1067,7 +1192,13 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                           />
                         )}
                       </For>
-                      <text x="34" y="198" fill="#9298a6" font-size="10.5" font-family="monospace">
+                      <text
+                        x="34"
+                        y="198"
+                        fill="#9298a6"
+                        font-size="10.5"
+                        font-family="monospace"
+                      >
                         White: observed laps · Green: recursive Kalman posterior
                       </text>
                     </svg>
@@ -1079,17 +1210,20 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
 
           <Show when={props.activeTopic === "conformal-pace"}>
             <div>
-              <h2 {...stylex.attrs(s.labTitle)}>Live lab: OnlineACI coverage vs sharpness</h2>
+              <h2 {...stylex.attrs(s.labTitle)}>
+                Live lab: OnlineACI coverage vs sharpness
+              </h2>
               <p {...stylex.attrs(s.labSub)}>
-                Replay delayed-feedback OnlineACI on 5-lap-ahead forecasts. Compare static intervals
-                at gamma = 0 against adaptive conformal calibration.
+                Replay delayed-feedback OnlineACI on 5-lap-ahead forecasts.
+                Compare static intervals at gamma = 0 against adaptive conformal
+                calibration.
               </p>
             </div>
             <div {...stylex.attrs(s.controlsStack)}>
               <label {...stylex.attrs(s.sliderLbl)}>
                 <span>
-                  Target coverage: {((1 - aciAlpha()) * 100).toFixed(0)}% (alpha ={" "}
-                  {aciAlpha().toFixed(2)})
+                  Target coverage: {((1 - aciAlpha()) * 100).toFixed(0)}% (alpha
+                  = {aciAlpha().toFixed(2)})
                 </span>
                 <input
                   type="range"
@@ -1121,25 +1255,34 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Mean band width</div>
-                <div {...stylex.attrs(s.kpiVal)}>{lab3Res().meanWidthS.toFixed(2)} s</div>
+                <div {...stylex.attrs(s.kpiVal)}>
+                  {lab3Res().meanWidthS.toFixed(2)} s
+                </div>
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Winkler score</div>
-                <div {...stylex.attrs(s.kpiVal)}>{lab3Res().meanWinklerS.toFixed(2)} s</div>
+                <div {...stylex.attrs(s.kpiVal)}>
+                  {lab3Res().meanWinklerS.toFixed(2)} s
+                </div>
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Final q_T</div>
-                <div {...stylex.attrs(s.kpiVal)}>{lab3Res().finalQ.toFixed(2)}x</div>
+                <div {...stylex.attrs(s.kpiVal)}>
+                  {lab3Res().finalQ.toFixed(2)}x
+                </div>
               </div>
             </div>
           </Show>
 
           <Show when={props.activeTopic === "survival-cliff"}>
             <div>
-              <h2 {...stylex.attrs(s.labTitle)}>Live lab: tyre cliff survival curve S(t)</h2>
+              <h2 {...stylex.attrs(s.labTitle)}>
+                Live lab: tyre cliff survival curve S(t)
+              </h2>
               <p {...stylex.attrs(s.labSub)}>
-                Switch compounds and asphalt heat to watch how per-lap hazard h(t) compounds into
-                cumulative survival probability S(t) across a 36-lap stint.
+                Switch compounds and asphalt heat to watch how per-lap hazard
+                h(t) compounds into cumulative survival probability S(t) across
+                a 36-lap stint.
               </p>
             </div>
             <div {...stylex.attrs(s.controlsStack)}>
@@ -1148,7 +1291,10 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                   {(c) => (
                     <button
                       type="button"
-                      {...stylex.attrs(s.toggleBtn, survCompound() === c && s.toggleBtnOn)}
+                      {...stylex.attrs(
+                        s.toggleBtn,
+                        survCompound() === c && s.toggleBtnOn,
+                      )}
                       onClick={() => setSurvCompound(c)}
                     >
                       {c}
@@ -1182,7 +1328,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
             <div {...stylex.attrs(s.kpiStrip)}>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Median cliff lap, S = 50%</div>
-                <div {...stylex.attrs(s.kpiVal)}>Lap {lab4Res().medianCliffLap}</div>
+                <div {...stylex.attrs(s.kpiVal)}>
+                  Lap {lab4Res().medianCliffLap}
+                </div>
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Cliff risk by Lap 20</div>
@@ -1198,8 +1346,22 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               role="img"
               aria-label="Survival probability curve"
             >
-              <rect x="28" y="10" width="496" height="155" fill="rgba(255,255,255,0.03)" rx="6" />
-              <line x1="28" y1="88" x2="524" y2="88" stroke="#2d3242" stroke-dasharray="4 4" />
+              <rect
+                x="28"
+                y="10"
+                width="496"
+                height="155"
+                fill="rgba(255,255,255,0.03)"
+                rx="6"
+              />
+              <line
+                x1="28"
+                y1="88"
+                x2="524"
+                y2="88"
+                stroke="#2d3242"
+                stroke-dasharray="4 4"
+              />
               <polyline
                 fill="none"
                 stroke="#00d084"
@@ -1223,7 +1385,13 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                   )
                   .join(" ")}
               />
-              <text x="34" y="185" fill="#9298a6" font-size="10.5" font-family="monospace">
+              <text
+                x="34"
+                y="185"
+                fill="#9298a6"
+                font-size="10.5"
+                font-family="monospace"
+              >
                 Green: survival S(t) · Red dashed: hazard h(t) · Midline: 50%
               </text>
             </svg>
@@ -1231,10 +1399,12 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
 
           <Show when={props.activeTopic === "game-theory-crn"}>
             <div>
-              <h2 {...stylex.attrs(s.labTitle)}>Live lab: 2x2 undercut vs overcut game</h2>
+              <h2 {...stylex.attrs(s.labTitle)}>
+                Live lab: 2x2 undercut vs overcut game
+              </h2>
               <p {...stylex.attrs(s.labSub)}>
-                Adjust pit loss, fresh-tyre pace gain, and midfield traffic to see when the
-                equilibrium switches from undercut to overcut.
+                Adjust pit loss, fresh-tyre pace gain, and midfield traffic to
+                see when the equilibrium switches from undercut to overcut.
               </p>
             </div>
             <div {...stylex.attrs(s.controlsStack)}>
@@ -1250,14 +1420,18 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 />
               </label>
               <label {...stylex.attrs(s.sliderLbl)}>
-                <span>Fresh-tyre undercut gain: +{undercutGainS().toFixed(1)} s/L</span>
+                <span>
+                  Fresh-tyre undercut gain: +{undercutGainS().toFixed(1)} s/L
+                </span>
                 <input
                   type="range"
                   min="0.4"
                   max="2.5"
                   step="0.1"
                   value={String(undercutGainS())}
-                  onInput={(e) => setUndercutGainS(Number(e.currentTarget.value))}
+                  onInput={(e) =>
+                    setUndercutGainS(Number(e.currentTarget.value))
+                  }
                 />
               </label>
               <label {...stylex.attrs(s.sliderLbl)}>
@@ -1268,7 +1442,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                   max="1.8"
                   step="0.1"
                   value={String(trafficCostS())}
-                  onInput={(e) => setTrafficCostS(Number(e.currentTarget.value))}
+                  onInput={(e) =>
+                    setTrafficCostS(Number(e.currentTarget.value))
+                  }
                 />
               </label>
             </div>
@@ -1276,7 +1452,9 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Equilibrium</div>
                 <div {...stylex.attrs(s.kpiVal)}>
-                  {lab5Res().equilibriumType === "PURE_NASH" ? "Pure Nash" : "Mixed Nash"}
+                  {lab5Res().equilibriumType === "PURE_NASH"
+                    ? "Pure Nash"
+                    : "Mixed Nash"}
                 </div>
               </div>
               <div>
@@ -1287,10 +1465,18 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 </div>
               </div>
               <div>
-                <div {...stylex.attrs(s.kpiLbl)}>Stackelberg sequential call</div>
+                <div {...stylex.attrs(s.kpiLbl)}>
+                  Stackelberg sequential call
+                </div>
                 <div {...stylex.attrs(s.kpiVal)}>
-                  P1 {lab5Res().stackelbergP1Action === "BOX_EARLY" ? "box early" : "stay out"}, P2{" "}
-                  {lab5Res().stackelbergP2Response === "BOX_EARLY" ? "box early" : "stay out"}
+                  P1{" "}
+                  {lab5Res().stackelbergP1Action === "BOX_EARLY"
+                    ? "box early"
+                    : "stay out"}
+                  , P2{" "}
+                  {lab5Res().stackelbergP2Response === "BOX_EARLY"
+                    ? "box early"
+                    : "stay out"}
                 </div>
               </div>
             </div>
@@ -1306,19 +1492,23 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
                 <tr>
                   <th {...stylex.attrs(s.th)}>P1 Box Early</th>
                   <td {...stylex.attrs(s.td)}>
-                    {lab5Res().p1Payoffs[0][0].toFixed(2)} / {lab5Res().p2Payoffs[0][0].toFixed(2)}
+                    {lab5Res().p1Payoffs[0][0].toFixed(2)} /{" "}
+                    {lab5Res().p2Payoffs[0][0].toFixed(2)}
                   </td>
                   <td {...stylex.attrs(s.td)}>
-                    {lab5Res().p1Payoffs[0][1].toFixed(2)} / {lab5Res().p2Payoffs[0][1].toFixed(2)}
+                    {lab5Res().p1Payoffs[0][1].toFixed(2)} /{" "}
+                    {lab5Res().p2Payoffs[0][1].toFixed(2)}
                   </td>
                 </tr>
                 <tr>
                   <th {...stylex.attrs(s.th)}>P1 Stay Out</th>
                   <td {...stylex.attrs(s.td)}>
-                    {lab5Res().p1Payoffs[1][0].toFixed(2)} / {lab5Res().p2Payoffs[1][0].toFixed(2)}
+                    {lab5Res().p1Payoffs[1][0].toFixed(2)} /{" "}
+                    {lab5Res().p2Payoffs[1][0].toFixed(2)}
                   </td>
                   <td {...stylex.attrs(s.td)}>
-                    {lab5Res().p1Payoffs[1][1].toFixed(2)} / {lab5Res().p2Payoffs[1][1].toFixed(2)}
+                    {lab5Res().p1Payoffs[1][1].toFixed(2)} /{" "}
+                    {lab5Res().p2Payoffs[1][1].toFixed(2)}
                   </td>
                 </tr>
               </tbody>
@@ -1328,14 +1518,18 @@ export function FirstPrinciplesCompanion(props: FirstPrinciplesCompanionProps) {
 
           <Show when={props.activeTopic === "quali-econometrics"}>
             <div>
-              <h2 {...stylex.attrs(s.labTitle)}>Live lab: clean-air spacing vs release slots</h2>
+              <h2 {...stylex.attrs(s.labTitle)}>
+                Live lab: clean-air spacing vs release slots
+              </h2>
               <p {...stylex.attrs(s.labSub)}>
-                Tighten the minimum gap required ahead of your car in Q3 and see how quickly traffic
-                closes the garage release window.
+                Tighten the minimum gap required ahead of your car in Q3 and see
+                how quickly traffic closes the garage release window.
               </p>
             </div>
             <label {...stylex.attrs(s.sliderLbl)}>
-              <span>Required clean-air gap ahead: {gapThresholdS().toFixed(2)}s</span>
+              <span>
+                Required clean-air gap ahead: {gapThresholdS().toFixed(2)}s
+              </span>
               <input
                 type="range"
                 min="1.5"

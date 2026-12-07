@@ -1,5 +1,10 @@
 import type { JSX } from "@solidjs/web";
-import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/solid-router";
+import {
+  createRootRoute,
+  HeadContent,
+  Outlet,
+  Scripts,
+} from "@tanstack/solid-router";
 import { Loading, onSettled } from "solid-js";
 import { initTheme } from "../lib/theme";
 import globalCssUrl from "../styles/global.css?url";
@@ -14,17 +19,26 @@ export const Route = createRootRoute({
         content:
           "Pitwall is a Formula 1 strategy and telemetry workbench covering live weekend timing, 20-car race simulation, qualifying traffic timing, 20Hz GPS traces, 86-race holdout benchmarks, and first-principles modeling notes.",
       },
-      { title: "Pitwall | Formula 1 Live Timing, Telemetry, and Strategy Models" },
+      {
+        title:
+          "Pitwall | Formula 1 Live Timing, Telemetry, and Strategy Models",
+      },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+      {
+        rel: "preconnect",
+        href: "https://fonts.gstatic.com",
+        crossOrigin: "anonymous",
+      },
       {
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap",
       },
       { rel: "stylesheet", href: globalCssUrl },
-      ...(import.meta.env.DEV ? [{ rel: "stylesheet", href: "/virtual:stylex.css" }] : []),
+      ...(import.meta.env.DEV
+        ? [{ rel: "stylesheet", href: "/virtual:stylex.css" }]
+        : []),
     ],
   }),
   component: () => (
@@ -51,7 +65,9 @@ function RootDocument(props: { children: JSX.Element }) {
         <HeadContent />
       </head>
       <body>
-        <Loading fallback={<div>Loading Pitwall...</div>}>{props.children}</Loading>
+        <Loading fallback={<div>Loading Pitwall...</div>}>
+          {props.children}
+        </Loading>
         <Scripts />
       </body>
     </html>

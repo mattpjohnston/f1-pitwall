@@ -165,7 +165,8 @@ function slotColor(score: number): string {
 }
 
 export function QualifyingPanel(props: QualifyingPanelProps) {
-  const [selectedSlot, setSelectedSlot] = createSignal<ReleaseWindowSlot | null>(null);
+  const [selectedSlot, setSelectedSlot] =
+    createSignal<ReleaseWindowSlot | null>(null);
 
   const activeSlot = createMemo(() => {
     const picked = selectedSlot();
@@ -174,7 +175,8 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
     if (!b) return null;
     return (
       b.release_window.slots.find(
-        (sl) => sl.release_offset_s === b.release_window.optimal_release_offset_s,
+        (sl) =>
+          sl.release_offset_s === b.release_window.optimal_release_offset_s,
       ) ??
       b.release_window.slots[0] ??
       null
@@ -200,18 +202,24 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
     <div style={{ display: "flex", "flex-direction": "column", gap: "16px" }}>
       <div {...stylex.attrs(s.head)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>Qualifying track evolution and garage release timing</h2>
+          <h2 {...stylex.attrs(s.title)}>
+            Qualifying track evolution and garage release timing
+          </h2>
           <p {...stylex.attrs(s.sub)}>
-            Releasing too early misses late-session track grip. Releasing too late puts the car in
-            dirty air behind slower cool-down traffic. The model removes Q1-to-Q3 survivorship bias
-            with within-driver Huber regression, scores each 4-second garage release slot against
-            rivals on track, and estimates Q1, Q2, and Q3 cut-off odds.
+            Releasing too early misses late-session track grip. Releasing too
+            late puts the car in dirty air behind slower cool-down traffic. The
+            model removes Q1-to-Q3 survivorship bias with within-driver Huber
+            regression, scores each 4-second garage release slot against rivals
+            on track, and estimates Q1, Q2, and Q3 cut-off odds.
           </p>
         </div>
         <div {...stylex.attrs(s.pillRow)}>
           <button
             type="button"
-            {...stylex.attrs(s.pill, props.qualiSlug === "2025_sakhir" && s.pillActive)}
+            {...stylex.attrs(
+              s.pill,
+              props.qualiSlug === "2025_sakhir" && s.pillActive,
+            )}
             onClick={() => {
               setSelectedSlot(null);
               props.onSelectQualiSlug("2025_sakhir");
@@ -221,7 +229,10 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
           </button>
           <button
             type="button"
-            {...stylex.attrs(s.pill, props.qualiSlug === "2025_silverstone" && s.pillActive)}
+            {...stylex.attrs(
+              s.pill,
+              props.qualiSlug === "2025_silverstone" && s.pillActive,
+            )}
             onClick={() => {
               setSelectedSlot(null);
               props.onSelectQualiSlug("2025_silverstone");
@@ -234,7 +245,9 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
 
       <Show
         when={props.bundle}
-        fallback={<div {...stylex.attrs(s.card)}>Loading Qualifying data...</div>}
+        fallback={
+          <div {...stylex.attrs(s.card)}>Loading Qualifying data...</div>
+        }
       >
         {(b) => (
           <>
@@ -268,7 +281,8 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
                 <div {...stylex.attrs(s.kpiLbl)}>Cut-offs: Q1, Q2, pole</div>
                 <div {...stylex.attrs(s.kpiVal)}>
                   {b().cutoffs.q1_cutoff_p15_s.toFixed(2)} /{" "}
-                  {b().cutoffs.q2_cutoff_p10_s.toFixed(2)} / {b().cutoffs.pole_lap_s.toFixed(3)}s
+                  {b().cutoffs.q2_cutoff_p10_s.toFixed(2)} /{" "}
+                  {b().cutoffs.pole_lap_s.toFixed(3)}s
                 </div>
               </div>
             </div>
@@ -286,22 +300,28 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
                       color: "#9aa5b6",
                     }}
                   >
-                    {b().release_window.rival_bubbles.length} active rivals on circuit
+                    {b().release_window.rival_bubbles.length} active rivals on
+                    circuit
                   </span>
                 </div>
                 <div {...stylex.attrs(s.heatmap)}>
                   <For each={b().release_window.slots}>
                     {(sl) => {
                       const isOpt =
-                        sl.release_offset_s === b().release_window.optimal_release_offset_s;
+                        sl.release_offset_s ===
+                        b().release_window.optimal_release_offset_s;
                       return (
                         <button
                           type="button"
                           {...stylex.attrs(s.slotBtn, isOpt && s.slotOptimal)}
-                          style={{ "background-color": slotColor(sl.clean_air_score) }}
+                          style={{
+                            "background-color": slotColor(sl.clean_air_score),
+                          }}
                           onClick={() => setSelectedSlot(sl)}
                         >
-                          <div style={{ "font-weight": "700" }}>+{sl.release_offset_s}s</div>
+                          <div style={{ "font-weight": "700" }}>
+                            +{sl.release_offset_s}s
+                          </div>
                           <div style={{ "font-size": "10px", opacity: "0.85" }}>
                             {sl.clean_air_score.toFixed(0)}
                           </div>
@@ -325,8 +345,8 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
                     >
                       Slot +{sl().release_offset_s}s · Min gap ahead:{" "}
                       {sl().min_gap_ahead_s.toFixed(2)}s · Impeding risk:{" "}
-                      {(sl().impeding_risk * 100).toFixed(1)}% · Dirty-air loss: +
-                      {sl().dirty_air_loss_s.toFixed(3)}s · Track gain:{" "}
+                      {(sl().impeding_risk * 100).toFixed(1)}% · Dirty-air loss:
+                      +{sl().dirty_air_loss_s.toFixed(3)}s · Track gain:{" "}
                       {sl().track_evo_gain_s.toFixed(3)}s ·{" "}
                       <strong>
                         Net delta {sl().net_delta_s >= 0 ? "+" : ""}
@@ -338,11 +358,14 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
               </section>
 
               <section {...stylex.attrs(s.card)}>
-                <h3 {...stylex.attrs(s.title)}>Session track evolution from Q1 to Q3</h3>
+                <h3 {...stylex.attrs(s.title)}>
+                  Session track evolution from Q1 to Q3
+                </h3>
                 <p {...stylex.attrs(s.sub)}>
-                  Track grip improves by {b().track_evolution.total_session_gain_s.toFixed(3)}s
-                  across {b().track_evolution.n_clean_laps} clean push laps using within-driver
-                  Huber fixed effects.
+                  Track grip improves by{" "}
+                  {b().track_evolution.total_session_gain_s.toFixed(3)}s across{" "}
+                  {b().track_evolution.n_clean_laps} clean push laps using
+                  within-driver Huber fixed effects.
                 </p>
                 <svg
                   viewBox="0 0 470 160"
@@ -351,8 +374,22 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
                   role="img"
                   aria-label="Track evolution curve"
                 >
-                  <line x1="36" y1="18" x2="36" y2="136" stroke="#334155" stroke-width="1" />
-                  <line x1="36" y1="136" x2="446" y2="136" stroke="#334155" stroke-width="1" />
+                  <line
+                    x1="36"
+                    y1="18"
+                    x2="36"
+                    y2="136"
+                    stroke="#334155"
+                    stroke-width="1"
+                  />
+                  <line
+                    x1="36"
+                    y1="136"
+                    x2="446"
+                    y2="136"
+                    stroke="#334155"
+                    stroke-width="1"
+                  />
                   <line
                     x1="186"
                     y1="18"
@@ -375,13 +412,31 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
                     stroke-width="2.5"
                     points={evoPolyline()}
                   />
-                  <text x="105" y="152" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <text
+                    x="105"
+                    y="152"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     Q1 (0-20m)
                   </text>
-                  <text x="245" y="152" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <text
+                    x="245"
+                    y="152"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     Q2 (20-42m)
                   </text>
-                  <text x="372" y="152" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <text
+                    x="372"
+                    y="152"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     Q3 (42-60m)
                   </text>
                 </svg>
@@ -390,7 +445,8 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
 
             <section {...stylex.attrs(s.card)}>
               <h3 {...stylex.attrs(s.title)}>
-                Q1, Q2, and Q3 cut-off probabilities and Soft tyre usage at {b().circuit}
+                Q1, Q2, and Q3 cut-off probabilities and Soft tyre usage at{" "}
+                {b().circuit}
               </h3>
               <div
                 {...stylex.attrs(s.tableWrap)}
@@ -419,20 +475,34 @@ export function QualifyingPanel(props: QualifyingPanelProps) {
                           <td {...stylex.attrs(s.td)}>P{st.position}</td>
                           <td {...stylex.attrs(s.td)}>
                             <strong>{st.driver_code}</strong>{" "}
-                            <span style={{ color: "#9aa5b6", "font-size": "11px" }}>
+                            <span
+                              style={{ color: "#9aa5b6", "font-size": "11px" }}
+                            >
                               {st.team_name}
                             </span>
                           </td>
-                          <td {...stylex.attrs(s.td)}>{st.best_lap_s.toFixed(3)}s</td>
                           <td {...stylex.attrs(s.td)}>
-                            {st.gap_to_pole_s === 0 ? "POLE" : `+${st.gap_to_pole_s.toFixed(3)}s`}
+                            {st.best_lap_s.toFixed(3)}s
+                          </td>
+                          <td {...stylex.attrs(s.td)}>
+                            {st.gap_to_pole_s === 0
+                              ? "POLE"
+                              : `+${st.gap_to_pole_s.toFixed(3)}s`}
                           </td>
                           <td {...stylex.attrs(s.td)}>{st.soft_sets_used}</td>
-                          <td {...stylex.attrs(s.td)}>{(st.prob_advance_q2 * 100).toFixed(0)}%</td>
-                          <td {...stylex.attrs(s.td)}>{(st.prob_advance_q3 * 100).toFixed(0)}%</td>
-                          <td {...stylex.attrs(s.td)}>{(st.prob_pole * 100).toFixed(1)}%</td>
                           <td {...stylex.attrs(s.td)}>
-                            <span {...stylex.attrs(s.adviceBadge)}>{st.tyre_advice}</span>
+                            {(st.prob_advance_q2 * 100).toFixed(0)}%
+                          </td>
+                          <td {...stylex.attrs(s.td)}>
+                            {(st.prob_advance_q3 * 100).toFixed(0)}%
+                          </td>
+                          <td {...stylex.attrs(s.td)}>
+                            {(st.prob_pole * 100).toFixed(1)}%
+                          </td>
+                          <td {...stylex.attrs(s.td)}>
+                            <span {...stylex.attrs(s.adviceBadge)}>
+                              {st.tyre_advice}
+                            </span>
                           </td>
                         </tr>
                       )}

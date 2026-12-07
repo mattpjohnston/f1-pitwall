@@ -32,7 +32,15 @@ const MODEL_NOTES: Record<string, string> = {
   "ML-7 Neural Sequence Residual (MLP vs ML-1)":
     "A 64-32 ReLU neural network had higher MAE than regularized boosted trees in both 2025 and 2026 and did not ship.",
   "ML-8 Safety Car Timing (SC-HAWKES)":
-    "Discrete-time self-exciting survival model that forecasts per-lap Safety Car probability, most likely lap, and post-restart clustering. Beat constant, circuit-only, and GBDT baselines on lap log-loss and remaining-race Brier in both 2025 and 2026.",
+    "Discrete-time self-exciting survival model that forecasts per-lap Safety Car probability, most likely lap, pack compression, and post-restart clustering. Beat constant, circuit-only, and tree baselines in both 2025 and 2026.",
+  "Sim20 Calibrated Race Forecast (v2)":
+    "Full-field Monte Carlo simulator calibrated out-of-fold on pre-2025 seasons with persistent driver pace, budget-aware pit triggers, empirical reliability attrition, and wet/dry transitions. Outperforms track-position baselines across both unseen seasons.",
+  "ML-7 v2 Sequence Pace (Conv1D+GRU)":
+    "Convolutional and recurrent stint-sequence model trained on pre-2025 laps with calibrated spread. Improved 5-lap pace error over the Kalman filter in both 2025 and the 2026 regulation shift.",
+  "Multi-Car Set-Transformer":
+    "Permutation-invariant attention model trained directly on 20-car snapshots to predict finish distributions. Rejected because 230 training snapshots were too small to beat full lap-by-lap race simulation.",
+  "Neural Marked-Hawkes SC Timing":
+    "Sequence neural timing model evaluated against the parametric Safety Car survival model. Rejected under pre-2025 cross-validation so the simpler interpretable survival model remained in production.",
 };
 
 const s = stylex.create({
@@ -217,20 +225,37 @@ function BenchmarksPage() {
 
       <main {...stylex.attrs(s.main)}>
         <header {...stylex.attrs(s.hero)}>
-          <h1 {...stylex.attrs(s.title)}>Holdout benchmarks across 86 Grand Prix</h1>
+          <h1 {...stylex.attrs(s.title)}>
+            Holdout benchmarks across{" "}
+            {manifest()
+              ? manifest()!.n_races_train +
+                manifest()!.n_races_2025 +
+                manifest()!.n_races_2026
+              : 92}{" "}
+            Grand Prix
+          </h1>
           <p {...stylex.attrs(s.lead)}>
-            Pitwall trains every model on 40 races from 2023 and 2024, then scores it on two unseen
-            seasons: 24 races in 2025 and 22 races after the 2026 regulation change. When a
-            statistical baseline beats an ML model out of sample, the baseline ships instead.
+            Pitwall trains every model on {manifest()?.n_races_train ?? 46}{" "}
+            races from 2023 and 2024 (plus 2018–2022 historical race context),
+            then scores it on two unseen seasons:{" "}
+            {manifest()?.n_races_2025 ?? 24} races in 2025 and{" "}
+            {manifest()?.n_races_2026 ?? 22} races after the 2026 regulation
+            change. When a statistical baseline beats an ML model out of sample,
+            the baseline ships instead.
           </p>
         </header>
 
         <Show when={manifest()}>
           {(m) => (
-            <section {...stylex.attrs(s.statStrip)} aria-label="Dataset summary">
+            <section
+              {...stylex.attrs(s.statStrip)}
+              aria-label="Dataset summary"
+            >
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>{m().n_races_train}</div>
-                <div {...stylex.attrs(s.statLbl)}>Training races, 2023 and 2024</div>
+                <div {...stylex.attrs(s.statLbl)}>
+                  Training races, 2023 and 2024
+                </div>
               </div>
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>{m().n_races_2025}</div>
@@ -238,7 +263,9 @@ function BenchmarksPage() {
               </div>
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>{m().n_races_2026}</div>
-                <div {...stylex.attrs(s.statLbl)}>2026 regulation-shift races</div>
+                <div {...stylex.attrs(s.statLbl)}>
+                  2026 regulation-shift races
+                </div>
               </div>
               <div {...stylex.attrs(s.statCell)}>
                 <div {...stylex.attrs(s.statNum)}>
@@ -257,20 +284,28 @@ function BenchmarksPage() {
               {(row) => (
                 <article {...stylex.attrs(s.gateRow)}>
                   <div>
-                    <span {...stylex.attrs(row.verdict === "PASSED" ? s.badgePass : s.badgeCond)}>
+                    <span
+                      {...stylex.attrs(
+                        row.verdict === "PASSED" ? s.badgePass : s.badgeCond,
+                      )}
+                    >
                       {row.verdict}
                     </span>
                   </div>
                   <div>
                     <h3 {...stylex.attrs(s.modelName)}>{row.model_id}</h3>
-                    <p {...stylex.attrs(s.modelNote)}>{MODEL_NOTES[row.model_id] ?? row.task}</p>
+                    <p {...stylex.attrs(s.modelNote)}>
+                      {MODEL_NOTES[row.model_id] ?? row.task}
+                    </p>
                   </div>
                   <div {...stylex.attrs(s.metricsCol)}>
                     <div>
-                      <span style={{ color: "#9298a6" }}>2025:</span> {row.split_2025}
+                      <span style={{ color: "#9298a6" }}>2025:</span>{" "}
+                      {row.split_2025}
                     </div>
                     <div>
-                      <span style={{ color: "#9298a6" }}>2026:</span> {row.split_2026}
+                      <span style={{ color: "#9298a6" }}>2026:</span>{" "}
+                      {row.split_2026}
                     </div>
                   </div>
                 </article>
@@ -280,7 +315,9 @@ function BenchmarksPage() {
         </section>
 
         <section>
-          <h2 {...stylex.attrs(s.sectionTitle)}>Rejected models where statistical baselines won</h2>
+          <h2 {...stylex.attrs(s.sectionTitle)}>
+            Rejected models where statistical baselines won
+          </h2>
           <div {...stylex.attrs(s.rowList)}>
             <For each={rejected()}>
               {(row) => (
@@ -290,14 +327,18 @@ function BenchmarksPage() {
                   </div>
                   <div>
                     <h3 {...stylex.attrs(s.modelName)}>{row.model_id}</h3>
-                    <p {...stylex.attrs(s.modelNote)}>{MODEL_NOTES[row.model_id] ?? row.task}</p>
+                    <p {...stylex.attrs(s.modelNote)}>
+                      {MODEL_NOTES[row.model_id] ?? row.task}
+                    </p>
                   </div>
                   <div {...stylex.attrs(s.metricsCol)}>
                     <div>
-                      <span style={{ color: "#9298a6" }}>2025:</span> {row.split_2025}
+                      <span style={{ color: "#9298a6" }}>2025:</span>{" "}
+                      {row.split_2025}
                     </div>
                     <div>
-                      <span style={{ color: "#9298a6" }}>2026:</span> {row.split_2026}
+                      <span style={{ color: "#9298a6" }}>2026:</span>{" "}
+                      {row.split_2026}
                     </div>
                   </div>
                 </article>

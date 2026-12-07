@@ -1,8 +1,18 @@
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onSettled,
+  Show,
+} from "solid-js";
 import { compoundColor, compoundLetter } from "../lib/format";
 import { buildCausalGridAtLap } from "../lib/lapGridBuilder";
-import { computeSafetyCarForecast, deriveCausalSCHistory } from "../lib/scForecast";
+import {
+  computeSafetyCarForecast,
+  deriveCausalSCHistory,
+} from "../lib/scForecast";
 import { tokens } from "../styles/tokens.stylex";
 import type {
   CaseStudyAuditBundle,
@@ -286,7 +296,9 @@ function buildCheckpointLaps(currentLap: number): number[] {
 
 export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
   const [workerReady, setWorkerReady] = createSignal(false);
-  const [forecast, setForecast] = createSignal<LiveRaceFieldForecast | null>(null);
+  const [forecast, setForecast] = createSignal<LiveRaceFieldForecast | null>(
+    null,
+  );
   const [timeline, setTimeline] = createSignal<LiveWinTimelinePoint[]>([]);
   const [scMode, setScMode] = createSignal<ScModeOverride>("auto");
   const [busy, setBusy] = createSignal(false);
@@ -300,7 +312,9 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
       type: "module",
     });
     worker = w;
-    w.onmessage = (ev: MessageEvent<WasmLiveForecastResponse | WasmSweepError>) => {
+    w.onmessage = (
+      ev: MessageEvent<WasmLiveForecastResponse | WasmSweepError>,
+    ) => {
       const msg = ev.data;
       if (msg.kind !== "live_forecast" || msg.requestId !== reqSeq) return;
       setBusy(false);
@@ -354,7 +368,8 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
       const built = buildCausalGridAtLap(props.bundle, lap, scenario);
       if (!built) return;
 
-      let effectiveScMult = built.perturbation.sc_hazard_multiplier * hawkesMult;
+      let effectiveScMult =
+        built.perturbation.sc_hazard_multiplier * hawkesMult;
       if (modeOverride === "green") {
         effectiveScMult = 0;
       } else if (modeOverride === "high_sc") {
@@ -399,14 +414,20 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
     const fc = forecast();
     if (!fc) return [];
     return [...fc.drivers]
-      .sort((a, b) => b.prob_win - a.prob_win || a.expected_finish_pos - b.expected_finish_pos)
+      .sort(
+        (a, b) =>
+          b.prob_win - a.prob_win ||
+          a.expected_finish_pos - b.expected_finish_pos,
+      )
       .slice(0, 4);
   });
 
   const greenWinner = createMemo(() => {
     const fc = forecast();
     if (!fc || fc.drivers.length === 0) return null;
-    return [...fc.drivers].sort((a, b) => b.prob_win_green - a.prob_win_green)[0];
+    return [...fc.drivers].sort(
+      (a, b) => b.prob_win_green - a.prob_win_green,
+    )[0];
   });
 
   const scWinner = createMemo(() => {
@@ -434,12 +455,13 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
       <div {...stylex.attrs(s.head)}>
         <div>
           <h2 {...stylex.attrs(s.title)}>
-            Live full Grand Prix forecast · Lap {props.currentLap} / {props.bundle.total_laps}
+            Live full Grand Prix forecast · Lap {props.currentLap} /{" "}
+            {props.bundle.total_laps}
           </h2>
           <p {...stylex.attrs(s.sub)}>
-            Simulates all 20 cars from the current lap to the checkered flag using live gaps, Kalman
-            pace and tyre wear, pit-trigger and compound policies, overtaking, traffic, and
-            self-exciting Safety Car risk.
+            Simulates all 20 cars from the current lap to the checkered flag
+            using live gaps, Kalman pace and tyre wear, pit-trigger and compound
+            policies, overtaking, traffic, and self-exciting Safety Car risk.
           </p>
         </div>
         <div {...stylex.attrs(s.controls)}>
@@ -472,7 +494,11 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
 
       <Show
         when={forecast()}
-        fallback={<div {...stylex.attrs(s.monoMuted)}>Running 400 coupled 20-car rollouts...</div>}
+        fallback={
+          <div {...stylex.attrs(s.monoMuted)}>
+            Running 400 coupled 20-car rollouts...
+          </div>
+        }
       >
         {(fc) => (
           <>
@@ -481,8 +507,8 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                 {(m) => <span {...stylex.attrs(s.modelChip)}>{m}</span>}
               </For>
               <span {...stylex.attrs(s.monoMuted)}>
-                {fc().n_rollouts} rollouts in {fc().runtime_ms.toFixed(0)} ms · SC in{" "}
-                {(fc().sc_rollout_rate * 100).toFixed(0)}% of runs
+                {fc().n_rollouts} rollouts in {fc().runtime_ms.toFixed(0)} ms ·
+                SC in {(fc().sc_rollout_rate * 100).toFixed(0)}% of runs
                 {busy() ? " · updating..." : ""}
               </span>
             </div>
@@ -494,7 +520,8 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                     Projected race winner ({fc().laps_remaining} laps remaining)
                   </div>
                   <div id="live-winner-headline" {...stylex.attrs(s.winnerBig)}>
-                    {fc().projected_winner_code} · {(fc().projected_winner_prob * 100).toFixed(1)}%
+                    {fc().projected_winner_code} ·{" "}
+                    {(fc().projected_winner_prob * 100).toFixed(1)}%
                   </div>
                 </div>
 
@@ -504,7 +531,9 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                       <div {...stylex.attrs(s.contenderRow)}>
                         <strong>
                           {drv.driver_code}{" "}
-                          <span style={{ color: "#8a909e", "font-weight": "400" }}>
+                          <span
+                            style={{ color: "#8a909e", "font-weight": "400" }}
+                          >
                             P{drv.current_position}
                           </span>
                         </strong>
@@ -513,7 +542,8 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                             {...stylex.attrs(s.barFill)}
                             style={{
                               width: `${Math.min(100, drv.prob_win * 100).toFixed(1)}%`,
-                              "background-color": LINE_COLORS[idx() % LINE_COLORS.length],
+                              "background-color":
+                                LINE_COLORS[idx() % LINE_COLORS.length],
                             }}
                           />
                         </div>
@@ -536,7 +566,10 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                   </div>
                   <div>
                     <div {...stylex.attrs(s.kicker)}>If Safety Car deploys</div>
-                    <div {...stylex.attrs(s.splitVal)} style={{ color: "#ff4d00" }}>
+                    <div
+                      {...stylex.attrs(s.splitVal)}
+                      style={{ color: "#ff4d00" }}
+                    >
                       {scWinner()
                         ? `${scWinner()!.driver_code} (${(scWinner()!.prob_win_sc * 100).toFixed(1)}%)`
                         : "—"}
@@ -562,14 +595,19 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                     <For each={topContenders()}>
                       {(drv, idx) => (
                         <span
-                          style={{ display: "inline-flex", "align-items": "center", gap: "5px" }}
+                          style={{
+                            display: "inline-flex",
+                            "align-items": "center",
+                            gap: "5px",
+                          }}
                         >
                           <span
                             style={{
                               width: "8px",
                               height: "8px",
                               "border-radius": "999px",
-                              "background-color": LINE_COLORS[idx() % LINE_COLORS.length],
+                              "background-color":
+                                LINE_COLORS[idx() % LINE_COLORS.length],
                               display: "inline-block",
                             }}
                           />
@@ -609,13 +647,31 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                       />
                     );
                   })}
-                  <text x="6" y="20" fill="#8a909e" font-size="10" font-family="var(--font-mono)">
+                  <text
+                    x="6"
+                    y="20"
+                    fill="#8a909e"
+                    font-size="10"
+                    font-family="var(--font-mono)"
+                  >
                     100%
                   </text>
-                  <text x="12" y="79" fill="#8a909e" font-size="10" font-family="var(--font-mono)">
+                  <text
+                    x="12"
+                    y="79"
+                    fill="#8a909e"
+                    font-size="10"
+                    font-family="var(--font-mono)"
+                  >
                     50%
                   </text>
-                  <text x="18" y="138" fill="#8a909e" font-size="10" font-family="var(--font-mono)">
+                  <text
+                    x="18"
+                    y="138"
+                    fill="#8a909e"
+                    font-size="10"
+                    font-family="var(--font-mono)"
+                  >
                     0%
                   </text>
 
@@ -628,7 +684,9 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                         if (list.length === 0) return "";
                         return list
                           .map((pt, pIdx) => {
-                            const x = 36 + ((pt.lap - 1) / Math.max(1, maxLap() - 1)) * 508;
+                            const x =
+                              36 +
+                              ((pt.lap - 1) / Math.max(1, maxLap() - 1)) * 508;
                             const prob = pt.winProbs[drv.driver_code] ?? 0;
                             const y = 136 - prob * 120;
                             return `${pIdx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
@@ -654,10 +712,20 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                           </Show>
                           <Show when={lastPt()}>
                             {(lp) => {
-                              const x = 36 + ((lp().lap - 1) / Math.max(1, maxLap() - 1)) * 508;
-                              const y = 136 - (lp().winProbs[drv.driver_code] ?? 0) * 120;
+                              const x =
+                                36 +
+                                ((lp().lap - 1) / Math.max(1, maxLap() - 1)) *
+                                  508;
+                              const y =
+                                136 -
+                                (lp().winProbs[drv.driver_code] ?? 0) * 120;
                               return (
-                                <circle cx={x} cy={y} r={idx() === 0 ? "4" : "3"} fill={col} />
+                                <circle
+                                  cx={x}
+                                  cy={y}
+                                  r={idx() === 0 ? "4" : "3"}
+                                  fill={col}
+                                />
                               );
                             }}
                           </Show>
@@ -666,7 +734,13 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                     }}
                   </For>
 
-                  <text x="36" y="156" fill="#8a909e" font-size="10" font-family="var(--font-mono)">
+                  <text
+                    x="36"
+                    y="156"
+                    fill="#8a909e"
+                    font-size="10"
+                    font-family="var(--font-mono)"
+                  >
                     Lap 1
                   </text>
                   <text
@@ -710,32 +784,48 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                   <For each={visibleRows()}>
                     {(row, idx) => {
                       const delta = row.current_position - (idx() + 1);
-                      const isSel = row.driver_number === props.targetDriverNumber;
+                      const isSel =
+                        row.driver_number === props.targetDriverNumber;
                       return (
                         <tr
                           {...stylex.attrs(s.rowBtn, isSel && s.rowTarget)}
-                          onClick={() => props.onSelectDriver(row.driver_number)}
+                          onClick={() =>
+                            props.onSelectDriver(row.driver_number)
+                          }
                         >
                           <td {...stylex.attrs(s.td)}>P{idx() + 1}</td>
                           <td {...stylex.attrs(s.td)}>
                             <strong>{row.driver_code}</strong>{" "}
-                            <span style={{ color: "#9298a6" }}>{row.team_name}</span>
+                            <span style={{ color: "#9298a6" }}>
+                              {row.team_name}
+                            </span>
                           </td>
                           <td {...stylex.attrs(s.td)}>
                             P{row.current_position}{" "}
                             <span
                               style={{
-                                color: delta > 0 ? "#10b981" : delta < 0 ? "#ff2e4c" : "#8a909e",
+                                color:
+                                  delta > 0
+                                    ? "#10b981"
+                                    : delta < 0
+                                      ? "#ff2e4c"
+                                      : "#8a909e",
                                 "font-size": "11px",
                               }}
                             >
-                              {delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : "="}
+                              {delta > 0
+                                ? `+${delta}`
+                                : delta < 0
+                                  ? `${delta}`
+                                  : "="}
                             </span>
                           </td>
                           <td {...stylex.attrs(s.td)}>
                             <span
                               {...stylex.attrs(s.compDot)}
-                              style={{ "background-color": compoundColor(row.compound) }}
+                              style={{
+                                "background-color": compoundColor(row.compound),
+                              }}
                             >
                               {compoundLetter(row.compound)}
                             </span>
@@ -747,14 +837,19 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                           <td {...stylex.attrs(s.td)}>
                             <strong
                               style={{
-                                color: row.prob_win >= 0.15 ? "#ff4d00" : "inherit",
+                                color:
+                                  row.prob_win >= 0.15 ? "#ff4d00" : "inherit",
                               }}
                             >
                               {(row.prob_win * 100).toFixed(1)}%
                             </strong>
                           </td>
-                          <td {...stylex.attrs(s.td)}>{(row.prob_podium * 100).toFixed(1)}%</td>
-                          <td {...stylex.attrs(s.td)}>{row.expected_stops_remaining.toFixed(1)}</td>
+                          <td {...stylex.attrs(s.td)}>
+                            {(row.prob_podium * 100).toFixed(1)}%
+                          </td>
+                          <td {...stylex.attrs(s.td)}>
+                            {row.expected_stops_remaining.toFixed(1)}
+                          </td>
                           <Show when={props.viewMode === "engineer"}>
                             <td {...stylex.attrs(s.td)}>
                               {(row.prob_win_green * 100).toFixed(0)}% /{" "}
@@ -770,7 +865,8 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                               </span>
                             </td>
                             <td {...stylex.attrs(s.td)}>
-                              P{Math.round(row.p10_finish_pos)} to P{Math.round(row.p90_finish_pos)}
+                              P{Math.round(row.p10_finish_pos)} to P
+                              {Math.round(row.p90_finish_pos)}
                             </td>
                             <td {...stylex.attrs(s.td)}>
                               {row.expected_gap_to_winner_s < 0.2
@@ -793,7 +889,8 @@ export function LiveRaceForecastPanel(props: LiveRaceForecastPanelProps) {
                 style={{ "align-self": "flex-start" }}
                 onClick={() => props.onSwitchEngineer()}
               >
-                Switch to Engineer view for all 20 drivers and Green vs Safety Car split
+                Switch to Engineer view for all 20 drivers and Green vs Safety
+                Car split
               </button>
             </Show>
           </>

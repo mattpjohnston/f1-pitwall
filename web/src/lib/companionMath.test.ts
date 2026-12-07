@@ -73,7 +73,10 @@ describe("first-principles companion numerical labs", () => {
       aci_hi80_s: 95.7,
       inside_80: i % 4 !== 0,
     }));
-    const res = simulateOnlineAciReplay(mockScored, { targetAlpha: 0.2, stepGamma: 0.08 });
+    const res = simulateOnlineAciReplay(mockScored, {
+      targetAlpha: 0.2,
+      stepGamma: 0.08,
+    });
     expect(res.points.length).toBe(20);
     expect(res.empiricalCoverage).toBeGreaterThan(0.5);
     expect(res.meanWinklerS).toBeGreaterThan(0);
@@ -91,7 +94,9 @@ describe("first-principles companion numerical labs", () => {
       degSlopeSPerLap: 0.04,
     });
     for (let i = 1; i < soft.points.length; i += 1) {
-      expect(soft.points[i].survivalProb).toBeLessThanOrEqual(soft.points[i - 1].survivalProb);
+      expect(soft.points[i].survivalProb).toBeLessThanOrEqual(
+        soft.points[i - 1].survivalProb,
+      );
     }
     expect(soft.medianCliffLap).toBeLessThan(hard.medianCliffLap);
   });

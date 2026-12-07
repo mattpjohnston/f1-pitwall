@@ -1,4 +1,8 @@
-import type { LapTimelineCarFrame, LapTimelineFrame, PitWindowRegretCurve } from "../types";
+import type {
+  LapTimelineCarFrame,
+  LapTimelineFrame,
+  PitWindowRegretCurve,
+} from "../types";
 
 export function compoundLetter(compound: string): string {
   const c = compound.toUpperCase();
@@ -40,7 +44,8 @@ export function summarizeWhatIfPit(
 ): { label: string; delayS: number; expPos: number; expPts: number } | null {
   const opt = curve.options.find((o) => o.candidate_pit_lap === pitLap);
   if (!opt) return null;
-  const tag = opt.action_label === "ACTUAL_PIT_LAP_SIMULATED" ? " (Actual)" : "";
+  const tag =
+    opt.action_label === "ACTUAL_PIT_LAP_SIMULATED" ? " (Actual)" : "";
   const comp = opt.next_compound ?? "MEDIUM";
   return {
     label: `Counterfactual Box L${pitLap} (${comp})${tag}: est. finish P${opt.expected_finish_pos.toFixed(1)} (likely P${Math.round(opt.p10_finish_pos)}-P${Math.round(opt.p90_finish_pos)}), E[pts] ${opt.expected_points.toFixed(1)}, traffic lost ~${opt.expected_traffic_delay_s.toFixed(1)}s.`,
@@ -71,7 +76,11 @@ export function buildCausalStints(
       }
       const last = arr[arr.length - 1];
       if (!last || last.compound !== c.compound) {
-        arr.push({ compound: c.compound, startLap: frame.lap_number, endLap: frame.lap_number });
+        arr.push({
+          compound: c.compound,
+          startLap: frame.lap_number,
+          endLap: frame.lap_number,
+        });
       } else {
         last.endLap = frame.lap_number;
       }

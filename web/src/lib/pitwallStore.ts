@@ -25,18 +25,30 @@ import {
 
 const [selectedCaseSlug, setSelectedCaseSlug] = createSignal("2025_sakhir");
 const [selectedQualiSlug, setSelectedQualiSlug] = createSignal("2025_sakhir");
-const [activeSession, setActiveSession] = createSignal<WeekendSessionKind>("race");
+const [activeSession, setActiveSession] =
+  createSignal<WeekendSessionKind>("race");
 const [viewMode, setViewMode] = createSignal<ViewMode>("broadcast");
 const [pitWallMode, setPitWallMode] = createSignal<PitWallMode>("replay");
-const [manifest, setManifest] = createSignal<BenchmarkManifestBundle | null>(null);
-const [caseBundle, setCaseBundle] = createSignal<CaseStudyAuditBundle | null>(null);
-const [practiceBundle, setPracticeBundle] = createSignal<PracticeIntelligenceBundle | null>(null);
-const [preraceBundle, setPreraceBundle] = createSignal<PreRaceSimulationBundle | null>(null);
-const [qualiBundle, setQualiBundle] = createSignal<QualifyingIntelligenceBundle | null>(null);
-const [scTimingModel, setScTimingModel] = createSignal<SCTimingModelBundle | null>(null);
+const [manifest, setManifest] = createSignal<BenchmarkManifestBundle | null>(
+  null,
+);
+const [caseBundle, setCaseBundle] = createSignal<CaseStudyAuditBundle | null>(
+  null,
+);
+const [practiceBundle, setPracticeBundle] =
+  createSignal<PracticeIntelligenceBundle | null>(null);
+const [preraceBundle, setPreraceBundle] =
+  createSignal<PreRaceSimulationBundle | null>(null);
+const [qualiBundle, setQualiBundle] =
+  createSignal<QualifyingIntelligenceBundle | null>(null);
+const [scTimingModel, setScTimingModel] =
+  createSignal<SCTimingModelBundle | null>(null);
 const [liveRaceCount, setLiveRaceCount] = createSignal<number | null>(null);
-const [liveStatus, setLiveStatus] = createSignal<LiveStatusResponse | null>(null);
-const [liveOpenF1Frame, setLiveOpenF1Frame] = createSignal<LapTimelineFrame | null>(null);
+const [liveStatus, setLiveStatus] = createSignal<LiveStatusResponse | null>(
+  null,
+);
+const [liveOpenF1Frame, setLiveOpenF1Frame] =
+  createSignal<LapTimelineFrame | null>(null);
 const [storeError, setStoreError] = createSignal<string | null>(null);
 
 let bootPromise: Promise<void> | null = null;
@@ -59,7 +71,10 @@ export async function ensurePitWallData(): Promise<void> {
         setLiveRaceCount(liveN);
         setLiveStatus(status);
         setScTimingModel(scModel);
-        if (status?.state === "live_active" && status.active_session?.session_category) {
+        if (
+          status?.state === "live_active" &&
+          status.active_session?.session_category
+        ) {
           setActiveSession(status.active_session.session_category);
           setPitWallMode("live");
         }
@@ -131,7 +146,8 @@ export async function loadCaseSlug(
 }
 
 export async function loadQualiSlug(slug: string): Promise<void> {
-  const normalized = slug === "2025_silverstone" ? "2025_silverstone" : "2025_sakhir";
+  const normalized =
+    slug === "2025_silverstone" ? "2025_silverstone" : "2025_sakhir";
   setSelectedQualiSlug(normalized);
   const cached = qualiCache.get(normalized);
   if (cached) {

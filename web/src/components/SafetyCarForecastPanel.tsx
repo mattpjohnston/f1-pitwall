@@ -1,6 +1,9 @@
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { computeSafetyCarForecast, deriveCausalSCHistory } from "../lib/scForecast";
+import {
+  computeSafetyCarForecast,
+  deriveCausalSCHistory,
+} from "../lib/scForecast";
 import { tokens } from "../styles/tokens.stylex";
 import type { LapTimelineFrame, SCTimingModelBundle } from "../types";
 
@@ -105,9 +108,13 @@ const s = stylex.create({
 });
 
 export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
-  const actualHistory = createMemo(() => deriveCausalSCHistory(props.framesUpToLap));
+  const actualHistory = createMemo(() =>
+    deriveCausalSCHistory(props.framesUpToLap),
+  );
   const [overridePrevSc, setOverridePrevSc] = createSignal<number | null>(null);
-  const [overrideSinceSc, setOverrideSinceSc] = createSignal<number | null>(null);
+  const [overrideSinceSc, setOverrideSinceSc] = createSignal<number | null>(
+    null,
+  );
   const [overrideRain, setOverrideRain] = createSignal<number | null>(null);
 
   createEffect(
@@ -119,7 +126,9 @@ export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
     },
   );
 
-  const effPrevSc = createMemo(() => overridePrevSc() ?? actualHistory().prevScCount);
+  const effPrevSc = createMemo(
+    () => overridePrevSc() ?? actualHistory().prevScCount,
+  );
   const effSinceSc = createMemo(() => {
     if (effPrevSc() === 0) return null;
     return overrideSinceSc() ?? actualHistory().lapsSinceLastSc ?? 1;
@@ -142,7 +151,8 @@ export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
   return (
     <Show when={forecast()}>
       {(fc) => {
-        const maxBar = () => Math.max(0.08, ...fc().lap_profile.map((p) => p.per_lap_prob));
+        const maxBar = () =>
+          Math.max(0.08, ...fc().lap_profile.map((p) => p.per_lap_prob));
         const profile = () => fc().lap_profile;
 
         return (
@@ -157,9 +167,10 @@ export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
                   Real-time Safety Car timing and restart clustering
                 </h3>
                 <p {...stylex.attrs(s.sub)}>
-                  Trained on 2023 and 2024 races and verified on unseen 2025 and 2026 seasons.
-                  Models Lap 1 starts, circuit incident priors, rainfall, and the 1-to-4 lap restart
-                  cluster right after a previous Safety Car ends.
+                  Trained on 2023 and 2024 races and verified on unseen 2025 and
+                  2026 seasons. Models Lap 1 starts, circuit incident priors,
+                  rainfall, and the 1-to-4 lap restart cluster right after a
+                  previous Safety Car ends.
                 </p>
               </div>
               <div {...stylex.attrs(s.controls)}>
@@ -171,10 +182,13 @@ export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
                       {...stylex.attrs(s.pill, effPrevSc() === n && s.pillOn)}
                       onClick={() => {
                         setOverridePrevSc(n);
-                        if (n > 0 && overrideSinceSc() === null) setOverrideSinceSc(1);
+                        if (n > 0 && overrideSinceSc() === null)
+                          setOverrideSinceSc(1);
                       }}
                     >
-                      {n === 0 ? "0 prior SCs" : `${n} prior SC${n > 1 ? "s" : ""}`}
+                      {n === 0
+                        ? "0 prior SCs"
+                        : `${n} prior SC${n > 1 ? "s" : ""}`}
                     </button>
                   )}
                 </For>
@@ -182,9 +196,13 @@ export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
                   <button
                     type="button"
                     {...stylex.attrs(s.pill, effSinceSc() === 1 && s.pillOn)}
-                    onClick={() => setOverrideSinceSc(effSinceSc() === 1 ? 8 : 1)}
+                    onClick={() =>
+                      setOverrideSinceSc(effSinceSc() === 1 ? 8 : 1)
+                    }
                   >
-                    {effSinceSc() === 1 ? "Just restarted (+1L)" : "8+ laps since SC"}
+                    {effSinceSc() === 1
+                      ? "Just restarted (+1L)"
+                      : "8+ laps since SC"}
                   </button>
                 </Show>
                 <button
@@ -206,23 +224,31 @@ export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Next 5 laps</div>
-                <div {...stylex.attrs(s.kpiVal)}>{(fc().prob_next_5_laps * 100).toFixed(1)}%</div>
+                <div {...stylex.attrs(s.kpiVal)}>
+                  {(fc().prob_next_5_laps * 100).toFixed(1)}%
+                </div>
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Peak hazard lap</div>
                 <div {...stylex.attrs(s.kpiVal)}>
-                  {fc().most_likely_lap !== null ? `Lap ${fc().most_likely_lap}` : "—"}
+                  {fc().most_likely_lap !== null
+                    ? `Lap ${fc().most_likely_lap}`
+                    : "—"}
                 </div>
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Median next SC lap</div>
                 <div {...stylex.attrs(s.kpiVal)}>
-                  {fc().median_next_lap !== null ? `Lap ${fc().median_next_lap}` : "—"}
+                  {fc().median_next_lap !== null
+                    ? `Lap ${fc().median_next_lap}`
+                    : "—"}
                 </div>
               </div>
               <div>
                 <div {...stylex.attrs(s.kpiLbl)}>Expected remaining SCs</div>
-                <div {...stylex.attrs(s.kpiVal)}>{fc().expected_remaining_sc.toFixed(2)}</div>
+                <div {...stylex.attrs(s.kpiVal)}>
+                  {fc().expected_remaining_sc.toFixed(2)}
+                </div>
               </div>
             </div>
 
@@ -234,7 +260,14 @@ export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
                 role="img"
                 aria-label="Lap-by-lap Safety Car probability profile"
               >
-                <rect x="40" y="12" width="796" height="142" fill="rgba(255,255,255,0.03)" rx="6" />
+                <rect
+                  x="40"
+                  y="12"
+                  width="796"
+                  height="142"
+                  fill="rgba(255,255,255,0.03)"
+                  rx="6"
+                />
                 <For each={profile()}>
                   {(pt, idx) => {
                     const count = Math.max(1, profile().length);
@@ -271,24 +304,49 @@ export function SafetyCarForecastPanel(props: SafetyCarForecastPanelProps) {
                     })
                     .join(" ")}
                 />
-                <text x="6" y="24" fill="#9298a6" font-size="10" font-family="monospace">
+                <text
+                  x="6"
+                  y="24"
+                  fill="#9298a6"
+                  font-size="10"
+                  font-family="monospace"
+                >
                   100%
                 </text>
-                <text x="12" y="154" fill="#9298a6" font-size="10" font-family="monospace">
+                <text
+                  x="12"
+                  y="154"
+                  fill="#9298a6"
+                  font-size="10"
+                  font-family="monospace"
+                >
                   0%
                 </text>
-                <text x="42" y="176" fill="#9298a6" font-size="10.5" font-family="monospace">
+                <text
+                  x="42"
+                  y="176"
+                  fill="#9298a6"
+                  font-size="10.5"
+                  font-family="monospace"
+                >
                   Lap {profile()[0]?.lap}
                 </text>
-                <text x="790" y="176" fill="#9298a6" font-size="10.5" font-family="monospace">
+                <text
+                  x="790"
+                  y="176"
+                  fill="#9298a6"
+                  font-size="10.5"
+                  font-family="monospace"
+                >
                   Lap {profile()[profile().length - 1]?.lap}
                 </text>
               </svg>
             </Show>
 
             <div {...stylex.attrs(s.legend)}>
-              Orange bars: per-lap Safety Car hazard (peaks at Lap 1 or right after a restart).
-              Green curve: cumulative probability of at least one Safety Car by that lap.
+              Orange bars: per-lap Safety Car hazard (peaks at Lap 1 or right
+              after a restart). Green curve: cumulative probability of at least
+              one Safety Car by that lap.
             </div>
           </section>
         );

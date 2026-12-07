@@ -1,5 +1,12 @@
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+} from "solid-js";
 import { tokens } from "../styles/tokens.stylex";
 import type { DryCompound, NashPitDuelResult, SimInitialGrid } from "../types";
 import type {
@@ -170,7 +177,11 @@ const s = stylex.create({
 
 export function NashDuelPanel(props: NashDuelPanelProps) {
   const sortedCars = createMemo(() =>
-    props.grid ? [...props.grid.cars].sort((a, b) => a.cum_time_s - b.cum_time_s).slice(0, 10) : [],
+    props.grid
+      ? [...props.grid.cars]
+          .sort((a, b) => a.cum_time_s - b.cum_time_s)
+          .slice(0, 10)
+      : [],
   );
 
   const [egoNum, setEgoNum] = createSignal(props.defaultEgoNumber);
@@ -195,10 +206,15 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
     () => {
       const cars = sortedCars();
       if (cars.length < 2) return;
-      const egoExists = cars.some((c) => c.driver_number === props.defaultEgoNumber);
-      const nextEgo = egoExists ? props.defaultEgoNumber : cars[0].driver_number;
+      const egoExists = cars.some(
+        (c) => c.driver_number === props.defaultEgoNumber,
+      );
+      const nextEgo = egoExists
+        ? props.defaultEgoNumber
+        : cars[0].driver_number;
       const nextRival =
-        cars.find((c) => c.driver_number !== nextEgo)?.driver_number ?? cars[1].driver_number;
+        cars.find((c) => c.driver_number !== nextEgo)?.driver_number ??
+        cars[1].driver_number;
       setEgoNum(nextEgo);
       setRivalNum(nextRival);
     },
@@ -212,8 +228,13 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
     if (!ego || !rival || ego === rival) return;
 
     if (!worker) {
-      worker = new Worker(new URL("../workers/sim.worker.ts", import.meta.url), { type: "module" });
-      worker.onmessage = (ev: MessageEvent<WasmNashDuelResponse | WasmSweepError>) => {
+      worker = new Worker(
+        new URL("../workers/sim.worker.ts", import.meta.url),
+        { type: "module" },
+      );
+      worker.onmessage = (
+        ev: MessageEvent<WasmNashDuelResponse | WasmSweepError>,
+      ) => {
         const msg = ev.data;
         if (msg.requestId !== reqSeq) return;
         setBusy(false);
@@ -259,7 +280,12 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
   createEffect(
     () => [props.grid?.session_key, egoNum(), rivalNum(), compound()] as const,
     () => {
-      if (props.grid && egoNum() > 0 && rivalNum() > 0 && egoNum() !== rivalNum()) {
+      if (
+        props.grid &&
+        egoNum() > 0 &&
+        rivalNum() > 0 &&
+        egoNum() !== rivalNum()
+      ) {
         runDuel();
       }
     },
@@ -273,15 +299,21 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
   };
 
   return (
-    <section {...stylex.attrs(s.card)} aria-label="Multi-Agent Nash Pit Duel Solver">
+    <section
+      {...stylex.attrs(s.card)}
+      aria-label="Multi-Agent Nash Pit Duel Solver"
+    >
       <div {...stylex.attrs(s.head)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>Two-car Nash and Stackelberg pit solver</h2>
+          <h2 {...stylex.attrs(s.title)}>
+            Two-car Nash and Stackelberg pit solver
+          </h2>
           <p {...stylex.attrs(s.sub)}>
-            Pit calls depend on how the rival behind responds. Boxing early can undercut a rival on
-            fresh tyres, or drop you into midfield traffic while they overcut. Each cell simulates
-            20 coupled cars on shared random scenarios to compute the Stackelberg sequential move,
-            the mixed-strategy Nash equilibrium, and the two-car teammate split.
+            Pit calls depend on how the rival behind responds. Boxing early can
+            undercut a rival on fresh tyres, or drop you into midfield traffic
+            while they overcut. Each cell simulates 20 coupled cars on shared
+            random scenarios to compute the Stackelberg sequential move, the
+            mixed-strategy Nash equilibrium, and the two-car teammate split.
           </p>
         </div>
         <span {...stylex.attrs(s.badge)}>
@@ -304,7 +336,10 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
           >
             <For each={sortedCars()}>
               {(c) => (
-                <option value={String(c.driver_number)} selected={c.driver_number === egoNum()}>
+                <option
+                  value={String(c.driver_number)}
+                  selected={c.driver_number === egoNum()}
+                >
                   {c.driver_code} ({c.team_name})
                 </option>
               )}
@@ -322,7 +357,10 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
           >
             <For each={sortedCars()}>
               {(c) => (
-                <option value={String(c.driver_number)} selected={c.driver_number === rivalNum()}>
+                <option
+                  value={String(c.driver_number)}
+                  selected={c.driver_number === rivalNum()}
+                >
                   {c.driver_code} ({c.team_name})
                 </option>
               )}
@@ -368,7 +406,9 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
       </div>
 
       <Show when={errorMsg()}>
-        <p style={{ color: "#f87171", margin: 0, "font-size": "12px" }}>{errorMsg()}</p>
+        <p style={{ color: "#f87171", margin: 0, "font-size": "12px" }}>
+          {errorMsg()}
+        </p>
       </Show>
 
       <Show when={duel()}>
@@ -376,28 +416,37 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
           <>
             <div {...stylex.attrs(s.kpiRow)}>
               <div {...stylex.attrs(s.kpiBox)}>
-                <div {...stylex.attrs(s.kpiLabel)}>Stackelberg sequential optimum</div>
+                <div {...stylex.attrs(s.kpiLabel)}>
+                  Stackelberg sequential optimum
+                </div>
                 <div {...stylex.attrs(s.kpiVal)}>
-                  {d().ego_driver_code} Lap {d().stackelberg_ego_lap}, {d().rival_driver_code} Lap{" "}
+                  {d().ego_driver_code} Lap {d().stackelberg_ego_lap},{" "}
+                  {d().rival_driver_code} Lap{" "}
                   {d().stackelberg_rival_response_lap}
                 </div>
                 <div {...stylex.attrs(s.kpiHint)}>
-                  Expected {d().stackelberg_ego_points.toFixed(2)} pts · {d().ego_driver_code} ahead{" "}
+                  Expected {d().stackelberg_ego_points.toFixed(2)} pts ·{" "}
+                  {d().ego_driver_code} ahead{" "}
                   {(d().stackelberg_prob_ego_ahead * 100).toFixed(1)}%
                 </div>
               </div>
 
               <div {...stylex.attrs(s.kpiBox)}>
-                <div {...stylex.attrs(s.kpiLabel)}>Mixed-strategy Nash equilibrium</div>
+                <div {...stylex.attrs(s.kpiLabel)}>
+                  Mixed-strategy Nash equilibrium
+                </div>
                 <div {...stylex.attrs(s.kpiVal)}>
-                  {d().ego_driver_code} {d().nash_ego_expected_points.toFixed(2)} vs{" "}
-                  {d().rival_driver_code} {d().nash_rival_expected_points.toFixed(2)} pts
+                  {d().ego_driver_code}{" "}
+                  {d().nash_ego_expected_points.toFixed(2)} vs{" "}
+                  {d().rival_driver_code}{" "}
+                  {d().nash_rival_expected_points.toFixed(2)} pts
                 </div>
                 <div {...stylex.attrs(s.kpiHint)}>
                   Target mix:{" "}
                   {d()
                     .candidate_laps.map(
-                      (l, idx) => `L${l}:${Math.round((d().nash_ego_weights[idx] ?? 0) * 100)}%`,
+                      (l, idx) =>
+                        `L${l}:${Math.round((d().nash_ego_weights[idx] ?? 0) * 100)}%`,
                     )
                     .join(" · ")}
                 </div>
@@ -441,7 +490,8 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
                     {(el, i) => (
                       <tr>
                         <th {...stylex.attrs(s.th)}>
-                          Ego L{el} ({Math.round((d().nash_ego_weights[i()] ?? 0) * 100)}%)
+                          Ego L{el} (
+                          {Math.round((d().nash_ego_weights[i()] ?? 0) * 100)}%)
                         </th>
                         <For each={d().candidate_laps}>
                           {(rl, j) => {
@@ -450,16 +500,28 @@ export function NashDuelPanel(props: NashDuelPanelProps) {
                               el === d().stackelberg_ego_lap &&
                               rl === d().stackelberg_rival_response_lap;
                             return (
-                              <td {...stylex.attrs(s.td, isStack && s.tdHighlight)}>
+                              <td
+                                {...stylex.attrs(
+                                  s.td,
+                                  isStack && s.tdHighlight,
+                                )}
+                              >
                                 <Show when={c}>
                                   {(cell) => (
                                     <div>
                                       <div {...stylex.attrs(s.cellPts)}>
-                                        {cell().ego_expected_points.toFixed(1)} /{" "}
-                                        {cell().rival_expected_points.toFixed(1)}
+                                        {cell().ego_expected_points.toFixed(1)}{" "}
+                                        /{" "}
+                                        {cell().rival_expected_points.toFixed(
+                                          1,
+                                        )}
                                       </div>
                                       <div {...stylex.attrs(s.cellMeta)}>
-                                        Ahead {(cell().prob_ego_ahead * 100).toFixed(0)}%
+                                        Ahead{" "}
+                                        {(cell().prob_ego_ahead * 100).toFixed(
+                                          0,
+                                        )}
+                                        %
                                       </div>
                                     </div>
                                   )}

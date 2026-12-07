@@ -56,10 +56,17 @@ export interface WasmLiveForecastRequest {
   perturbation: SimPerturbation;
   nRollouts: number;
   seed: number;
-  checkpointGrids?: { lap: number; grid: SimInitialGrid; perturbation: SimPerturbation }[];
+  checkpointGrids?: {
+    lap: number;
+    grid: SimInitialGrid;
+    perturbation: SimPerturbation;
+  }[];
 }
 
-export type WasmWorkerRequest = WasmSweepRequest | WasmNashDuelRequest | WasmLiveForecastRequest;
+export type WasmWorkerRequest =
+  | WasmSweepRequest
+  | WasmNashDuelRequest
+  | WasmLiveForecastRequest;
 
 export interface WasmSweepResponse {
   kind: "sweep";
@@ -147,7 +154,10 @@ self.onmessage = async (ev: MessageEvent<WasmWorkerRequest>) => {
       const timeline: LiveWinTimelinePoint[] = [];
 
       if (req.checkpointGrids && req.checkpointGrids.length > 0) {
-        const cpRollouts = Math.min(140, Math.max(80, Math.floor(req.nRollouts / 2)));
+        const cpRollouts = Math.min(
+          140,
+          Math.max(80, Math.floor(req.nRollouts / 2)),
+        );
         for (const cp of req.checkpointGrids) {
           const cpRaw = forecast_live_field_json(
             JSON.stringify(cp.grid),

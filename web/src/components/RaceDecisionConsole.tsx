@@ -1,6 +1,16 @@
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { buildCausalGridAtLap, computeRejoinProjection } from "../lib/lapGridBuilder";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onSettled,
+  Show,
+} from "solid-js";
+import {
+  buildCausalGridAtLap,
+  computeRejoinProjection,
+} from "../lib/lapGridBuilder";
 import {
   buildLiveAlertFeed,
   buildRadioCallFromDuel,
@@ -332,7 +342,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
   const [rivalOverride, setRivalOverride] = createSignal<number | null>(null);
   const [workerReady, setWorkerReady] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
-  const [sweepRes, setSweepRes] = createSignal<PitWindowRegretCurve | null>(null);
+  const [sweepRes, setSweepRes] = createSignal<PitWindowRegretCurve | null>(
+    null,
+  );
   const [duelRes, setDuelRes] = createSignal<NashPitDuelResult | null>(null);
   const [radioCall, setRadioCall] = createSignal<RadioCallSummary | null>(null);
 
@@ -342,7 +354,11 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
   const activeCar = createMemo(() => {
     const fr = props.currentFrame;
     if (!fr) return null;
-    return fr.cars.find((c) => c.driver_number === props.targetDriverNumber) ?? fr.cars[0] ?? null;
+    return (
+      fr.cars.find((c) => c.driver_number === props.targetDriverNumber) ??
+      fr.cars[0] ??
+      null
+    );
   });
 
   const rivalCar = createMemo(() => {
@@ -371,20 +387,32 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
   });
 
   const liveAlerts = createMemo(() =>
-    buildLiveAlertFeed(visibleFrames(), props.targetDriverNumber, visibleKeyEvents()),
+    buildLiveAlertFeed(
+      visibleFrames(),
+      props.targetDriverNumber,
+      visibleKeyEvents(),
+    ),
   );
 
   const pitBanner = createMemo(() =>
-    detectPitWindowBanner(props.currentLap, radioCall()?.recommendedLap ?? null),
+    detectPitWindowBanner(
+      props.currentLap,
+      radioCall()?.recommendedLap ?? null,
+    ),
   );
 
   const replayAudit = createMemo(() => {
     const rc = props.bundle.regret_curve;
-    const actualIdx = rc.options.findIndex((o) => o.candidate_pit_lap === rc.actual_pit_lap);
+    const actualIdx = rc.options.findIndex(
+      (o) => o.candidate_pit_lap === rc.actual_pit_lap,
+    );
     const actualOpt = actualIdx >= 0 ? rc.options[actualIdx] : null;
-    const regretPts = actualIdx >= 0 ? (rc.regret_points_by_option[actualIdx] ?? 0) : 0;
+    const regretPts =
+      actualIdx >= 0 ? (rc.regret_points_by_option[actualIdx] ?? 0) : 0;
     const probBetter =
-      actualIdx >= 0 ? (rc.prob_better_pos_than_actual_by_option[actualIdx] ?? 0) : 0;
+      actualIdx >= 0
+        ? (rc.prob_better_pos_than_actual_by_option[actualIdx] ?? 0)
+        : 0;
     return {
       decisionLap: rc.decision_lap,
       bestLap: rc.best_pit_lap,
@@ -401,14 +429,19 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
     const w = new Worker(new URL("../workers/sim.worker.ts", import.meta.url), {
       type: "module",
     });
-    w.onmessage = (ev: MessageEvent<WasmSweepResponse | WasmNashDuelResponse | WasmSweepError>) => {
+    w.onmessage = (
+      ev: MessageEvent<
+        WasmSweepResponse | WasmNashDuelResponse | WasmSweepError
+      >,
+    ) => {
       const msg = ev.data;
       if (msg.requestId !== reqSeq) return;
       setBusy(false);
       if (!msg.ok) return;
 
       const pitLoss = props.bundle.sim_grid?.pit_lane_loss_s ?? 22.5;
-      const effPitLoss = props.activeScenario === "slow_stop" ? pitLoss + 2.0 : pitLoss;
+      const effPitLoss =
+        props.activeScenario === "slow_stop" ? pitLoss + 2.0 : pitLoss;
 
       if (msg.kind === "nash_duel") {
         setDuelRes(msg.duel);
@@ -433,8 +466,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
         setSweepRes(msg.curve);
         setDuelRes(null);
         const bestOpt =
-          msg.curve.options.find((o) => o.candidate_pit_lap === msg.curve.best_pit_lap) ??
-          msg.curve.options[0];
+          msg.curve.options.find(
+            (o) => o.candidate_pit_lap === msg.curve.best_pit_lap,
+          ) ?? msg.curve.options[0];
         const delayS = bestOpt?.expected_traffic_delay_s ?? 0;
         const rejoin = computeRejoinProjection(
           props.currentFrame,
@@ -467,12 +501,18 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
   const runCurrentScenario = () => {
     if (!worker) return;
     const scenario = props.activeScenario;
-    const built = buildCausalGridAtLap(props.bundle, props.currentLap, scenario);
+    const built = buildCausalGridAtLap(
+      props.bundle,
+      props.currentLap,
+      scenario,
+    );
     if (!built) return;
     const { grid, perturbation } = built;
     const lap = grid.decision_lap;
     const maxPitLap = Math.max(lap + 1, grid.total_laps - 2);
-    const cands = [lap + 1, lap + 2, lap + 4, lap + 6].filter((l) => l <= maxPitLap);
+    const cands = [lap + 1, lap + 2, lap + 4, lap + 6].filter(
+      (l) => l <= maxPitLap,
+    );
     if (cands.length === 0) cands.push(maxPitLap);
 
     reqSeq += 1;
@@ -483,7 +523,8 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
       const riv = rivalCar();
       const rivalDn =
         riv?.driver_number ??
-        grid.cars.find((c) => c.driver_number !== props.targetDriverNumber)?.driver_number ??
+        grid.cars.find((c) => c.driver_number !== props.targetDriverNumber)
+          ?.driver_number ??
         props.targetDriverNumber;
       const req: WasmNashDuelRequest = {
         kind: "nash_duel",
@@ -510,7 +551,8 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
       driverNumber: props.targetDriverNumber,
       candidatePitLaps: cands,
       nextCompound: nextCompound(),
-      actualPitLap: props.mode === "replay" ? props.bundle.actual_pit_lap : null,
+      actualPitLap:
+        props.mode === "replay" ? props.bundle.actual_pit_lap : null,
       stop2Laps: null,
       stop2Compounds: null,
       includeJoint: false,
@@ -553,13 +595,13 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
         <div {...stylex.attrs(s.topRow)}>
           <div>
             <h2 {...stylex.attrs(s.heading)}>
-              {activeCar()?.driver_code ?? props.bundle.target_driver_code} Lap {props.currentLap}{" "}
-              decision console
+              {activeCar()?.driver_code ?? props.bundle.target_driver_code} Lap{" "}
+              {props.currentLap} decision console
             </h2>
             <p {...stylex.attrs(s.sub)}>
-              Test a Safety Car, rival undercut, slow pit stop, or tyre wear spike from the current
-              lap order. Every call simulates 20 coupled cars using only data completed up to Lap{" "}
-              {props.currentLap}.
+              Test a Safety Car, rival undercut, slow pit stop, or tyre wear
+              spike from the current lap order. Every call simulates 20 coupled
+              cars using only data completed up to Lap {props.currentLap}.
             </p>
           </div>
 
@@ -568,19 +610,25 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
               aria-label="Next compound"
               value={nextCompound()}
               {...stylex.attrs(s.select)}
-              onChange={(e) => setNextCompound(e.currentTarget.value as DryCompound)}
+              onChange={(e) =>
+                setNextCompound(e.currentTarget.value as DryCompound)
+              }
             >
               <option value="HARD">Next: Hard</option>
               <option value="MEDIUM">Next: Medium</option>
               <option value="SOFT">Next: Soft</option>
             </select>
 
-            <Show when={props.currentFrame && props.currentFrame.cars.length > 1}>
+            <Show
+              when={props.currentFrame && props.currentFrame.cars.length > 1}
+            >
               <select
                 aria-label="Rival car"
                 value={String(rivalCar()?.driver_number ?? "")}
                 {...stylex.attrs(s.select)}
-                onChange={(e) => setRivalOverride(Number(e.currentTarget.value))}
+                onChange={(e) =>
+                  setRivalOverride(Number(e.currentTarget.value))
+                }
               >
                 <For
                   each={(props.currentFrame?.cars ?? []).filter(
@@ -598,13 +646,19 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
           </div>
         </div>
 
-        <div {...stylex.attrs(s.triggerBar)} role="group" aria-label="Race incident triggers">
+        <div
+          {...stylex.attrs(s.triggerBar)}
+          role="group"
+          aria-label="Race incident triggers"
+        >
           <For each={SCENARIO_BUTTONS}>
             {(btn) => (
               <button
                 type="button"
                 id={`trigger-${btn.id}`}
-                aria-pressed={props.activeScenario === btn.id ? "true" : "false"}
+                aria-pressed={
+                  props.activeScenario === btn.id ? "true" : "false"
+                }
                 {...stylex.attrs(
                   s.triggerBtn,
                   props.activeScenario === btn.id && s.triggerBtnActive,
@@ -620,7 +674,11 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
         <div id="radio-call-panel" {...stylex.attrs(s.callPanel)}>
           <Show
             when={radioCall()}
-            fallback={<span {...stylex.attrs(s.footnote)}>Running 20-car simulation...</span>}
+            fallback={
+              <span {...stylex.attrs(s.footnote)}>
+                Running 20-car simulation...
+              </span>
+            }
           >
             {(call) => (
               <>
@@ -637,7 +695,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
                     {call().stamp}
                   </div>
                   <span {...stylex.attrs(s.statusTag)}>
-                    {busy() ? "Updating..." : `${call().runtimeMs.toFixed(0)} ms`}
+                    {busy()
+                      ? "Updating..."
+                      : `${call().runtimeMs.toFixed(0)} ms`}
                   </span>
                 </div>
 
@@ -653,7 +713,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
                   </div>
                   <div>
                     <div {...stylex.attrs(s.kpiLbl)}>Projected rejoin</div>
-                    <div {...stylex.attrs(s.kpiVal)}>{call().rejoin?.summary ?? "—"}</div>
+                    <div {...stylex.attrs(s.kpiVal)}>
+                      {call().rejoin?.summary ?? "—"}
+                    </div>
                   </div>
                   <div>
                     <div {...stylex.attrs(s.kpiLbl)}>Finish range</div>
@@ -661,7 +723,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
                   </div>
                   <div>
                     <div {...stylex.attrs(s.kpiLbl)}>
-                      {call().probAheadPct !== null ? "Ahead of rival" : "Pit window"}
+                      {call().probAheadPct !== null
+                        ? "Ahead of rival"
+                        : "Pit window"}
                     </div>
                     <div {...stylex.attrs(s.kpiVal)}>
                       {call().probAheadPct !== null
@@ -680,11 +744,15 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
                     <div {...stylex.attrs(s.optionsRow)}>
                       <For each={curve().options}>
                         {(opt) => {
-                          const isBest = opt.candidate_pit_lap === curve().best_pit_lap;
+                          const isBest =
+                            opt.candidate_pit_lap === curve().best_pit_lap;
                           return (
                             <button
                               type="button"
-                              {...stylex.attrs(s.optBtn, isBest && s.optBtnBest)}
+                              {...stylex.attrs(
+                                s.optBtn,
+                                isBest && s.optBtnBest,
+                              )}
                               onClick={() =>
                                 props.onSelectRejoinOverlay(
                                   opt.candidate_pit_lap,
@@ -709,7 +777,8 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
                     <div {...stylex.attrs(s.footnote)}>
                       Two-car Nash equilibrium: {duel().ego_driver_code}{" "}
                       {duel().nash_ego_expected_points.toFixed(2)} pts against{" "}
-                      {duel().rival_driver_code} {duel().nash_rival_expected_points.toFixed(2)} pts.
+                      {duel().rival_driver_code}{" "}
+                      {duel().nash_rival_expected_points.toFixed(2)} pts.
                     </div>
                   )}
                 </Show>
@@ -749,7 +818,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
               <Show when={undercutThreat()}>
                 {(threat) => (
                   <div {...stylex.attrs(s.alertRow)}>
-                    <span {...stylex.attrs(s.alertLap)}>L{props.currentLap}</span>
+                    <span {...stylex.attrs(s.alertLap)}>
+                      L{props.currentLap}
+                    </span>
                     <span {...stylex.attrs(s.alertTagCrit)}>UNDERCUT</span>
                     <span>{threat().label}</span>
                   </div>
@@ -761,8 +832,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
                   each={liveAlerts()}
                   fallback={
                     <div {...stylex.attrs(s.footnote)}>
-                      No race control alerts yet up to Lap {props.liveLap}. Advance the live clock
-                      to watch stops, wear spikes, and Safety Cars trigger.
+                      No race control alerts yet up to Lap {props.liveLap}.
+                      Advance the live clock to watch stops, wear spikes, and
+                      Safety Cars trigger.
                     </div>
                   }
                 >
@@ -788,21 +860,26 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
         >
           <h3 {...stylex.attrs(s.sideTitle)}>Post-race audit</h3>
           <div {...stylex.attrs(s.footnote)}>
-            Compares what the model recommended at Lap {replayAudit().decisionLap} using zero future
-            data against what the team actually executed.
+            Compares what the model recommended at Lap{" "}
+            {replayAudit().decisionLap} using zero future data against what the
+            team actually executed.
           </div>
 
           <div {...stylex.attrs(s.auditGrid)}>
             <div {...stylex.attrs(s.auditItem)}>
-              <div {...stylex.attrs(s.kpiLbl)}>Model call at Lap {replayAudit().decisionLap}</div>
+              <div {...stylex.attrs(s.kpiLbl)}>
+                Model call at Lap {replayAudit().decisionLap}
+              </div>
               <div {...stylex.attrs(s.kpiVal)}>
-                Lap {replayAudit().bestLap ?? "—"} · {replayAudit().bestPts.toFixed(1)} pts
+                Lap {replayAudit().bestLap ?? "—"} ·{" "}
+                {replayAudit().bestPts.toFixed(1)} pts
               </div>
             </div>
             <div {...stylex.attrs(s.auditItem)}>
               <div {...stylex.attrs(s.kpiLbl)}>Team actual stop</div>
               <div {...stylex.attrs(s.kpiVal)}>
-                Lap {replayAudit().actualLap} · Finished P{replayAudit().actualFinish}
+                Lap {replayAudit().actualLap} · Finished P
+                {replayAudit().actualFinish}
               </div>
             </div>
             <div {...stylex.attrs(s.auditItem)}>
@@ -815,7 +892,9 @@ export function RaceDecisionConsole(props: RaceDecisionConsoleProps) {
             </div>
             <div {...stylex.attrs(s.auditItem)}>
               <div {...stylex.attrs(s.kpiLbl)}>Chance model beats actual</div>
-              <div {...stylex.attrs(s.kpiVal)}>{replayAudit().probBetterPct.toFixed(0)}%</div>
+              <div {...stylex.attrs(s.kpiVal)}>
+                {replayAudit().probBetterPct.toFixed(0)}%
+              </div>
             </div>
           </div>
 

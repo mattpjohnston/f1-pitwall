@@ -1,6 +1,13 @@
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/solid-router";
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onSettled,
+  Show,
+} from "solid-js";
 import { compoundColor, compoundLetter, formatTimingGap } from "../lib/format";
 import { buildCausalGridAtLap } from "../lib/lapGridBuilder";
 import { connectLiveOpenF1Stream } from "../lib/liveOpenF1Client";
@@ -40,6 +47,7 @@ import type {
   WeekendSessionKind,
 } from "../types";
 import { AppShellNav } from "./AppShellNav";
+import { EngineerTimingBoard } from "./EngineerTimingBoard";
 import { LiveRaceForecastPanel } from "./LiveRaceForecastPanel";
 import { LiveWasmSandbox } from "./LiveWasmSandbox";
 import { NashDuelPanel } from "./NashDuelPanel";
@@ -48,8 +56,10 @@ import { PreRaceForecastPanel } from "./PreRaceForecastPanel";
 import { QualifyingCallSheet } from "./QualifyingCallSheet";
 import { QualifyingPanel } from "./QualifyingPanel";
 import { RaceDecisionConsole } from "./RaceDecisionConsole";
+import { RaceTraceChart } from "./RaceTraceChart";
 import { SafetyCarForecastPanel } from "./SafetyCarForecastPanel";
 import { ScoredPaceChart } from "./ScoredPaceChart";
+import { StrategyDeskPanel } from "./StrategyDeskPanel";
 import { TrackWebGPUStage } from "./TrackWebGPUStage";
 
 const FALLBACK_CASES = [
@@ -516,8 +526,11 @@ export function PitWallWorkspace() {
   const [rejoinPitLap, setRejoinPitLap] = createSignal<number | null>(null);
   const [rejoinDelayS, setRejoinDelayS] = createSignal(0);
   const [focusedDriver, setFocusedDriver] = createSignal<number | null>(null);
-  const [activeScenario, setActiveScenario] = createSignal<IncidentScenarioId>("baseline");
-  const [latestCall, setLatestCall] = createSignal<RadioCallSummary | null>(null);
+  const [activeScenario, setActiveScenario] =
+    createSignal<IncidentScenarioId>("baseline");
+  const [latestCall, setLatestCall] = createSignal<RadioCallSummary | null>(
+    null,
+  );
   const [useCurrentLapGrid, setUseCurrentLapGrid] = createSignal(true);
 
   onSettled(() => {
@@ -617,12 +630,14 @@ export function PitWallWorkspace() {
       const preWindow = Math.max(1, (b?.decision_lap ?? 11) - 3);
       setLiveLap(preWindow);
       setLapNumber(preWindow);
-      if (pb && pb.timeline.length > 0) setPracticeStepIdx(Math.min(2, pb.timeline.length - 1));
+      if (pb && pb.timeline.length > 0)
+        setPracticeStepIdx(Math.min(2, pb.timeline.length - 1));
       setLivePlaying(true);
     } else {
       setLivePlaying(false);
       if (b) setLapNumber(b.decision_lap);
-      if (pb && pb.timeline.length > 0) setPracticeStepIdx(pb.timeline.length - 1);
+      if (pb && pb.timeline.length > 0)
+        setPracticeStepIdx(pb.timeline.length - 1);
     }
   };
 
@@ -641,7 +656,9 @@ export function PitWallWorkspace() {
     return pitWallMode() === "live" ? Math.min(total, liveLap()) : total;
   });
 
-  const safeLapNumber = createMemo(() => Math.min(lapNumber(), effectiveMaxLap()));
+  const safeLapNumber = createMemo(() =>
+    Math.min(lapNumber(), effectiveMaxLap()),
+  );
 
   const currentFrame = createMemo(() => {
     if (
@@ -656,7 +673,9 @@ export function PitWallWorkspace() {
     const target = safeLapNumber();
     return (
       b.lap_timeline.find((f) => f.lap_number === target) ??
-      b.lap_timeline[Math.min(b.lap_timeline.length - 1, Math.max(0, target - 1))] ??
+      b.lap_timeline[
+        Math.min(b.lap_timeline.length - 1, Math.max(0, target - 1))
+      ] ??
       b.lap_timeline[0]
     );
   });
@@ -664,7 +683,10 @@ export function PitWallWorkspace() {
   const activePracticeFrame = createMemo(() => {
     const pb = practiceBundle();
     if (!pb || pb.timeline.length === 0) return null;
-    const idx = Math.max(0, Math.min(pb.timeline.length - 1, practiceStepIdx()));
+    const idx = Math.max(
+      0,
+      Math.min(pb.timeline.length - 1, practiceStepIdx()),
+    );
     return pb.timeline[idx] ?? pb.timeline[pb.timeline.length - 1];
   });
 
@@ -706,22 +728,35 @@ export function PitWallWorkspace() {
   const activeCarFrame = createMemo(() => {
     const fr = currentFrame();
     if (!fr) return null;
-    return fr.cars.find((c) => c.driver_number === activeDriverNum()) ?? fr.cars[0] ?? null;
+    return (
+      fr.cars.find((c) => c.driver_number === activeDriverNum()) ??
+      fr.cars[0] ??
+      null
+    );
   });
 
   const activePracticeDriver = createMemo(() => {
     const pb = practiceBundle();
     const fr = activePracticeFrame();
     const rows = fr?.standings ?? pb?.standings ?? [];
-    const baseRow = rows.find((r) => r.driver_number === activeDriverNum()) ?? rows[0] ?? null;
+    const baseRow =
+      rows.find((r) => r.driver_number === activeDriverNum()) ??
+      rows[0] ??
+      null;
     if (!baseRow) return null;
-    const fullRow = pb?.standings.find((r) => r.driver_number === baseRow.driver_number);
+    const fullRow = pb?.standings.find(
+      (r) => r.driver_number === baseRow.driver_number,
+    );
     return {
       ...baseRow,
-      long_run_pace_s: baseRow.long_run_pace_s ?? fullRow?.long_run_pace_s ?? null,
-      long_run_compound: baseRow.long_run_compound ?? fullRow?.long_run_compound ?? null,
+      long_run_pace_s:
+        baseRow.long_run_pace_s ?? fullRow?.long_run_pace_s ?? null,
+      long_run_compound:
+        baseRow.long_run_compound ?? fullRow?.long_run_compound ?? null,
       long_run_deg_s_per_lap:
-        baseRow.long_run_deg_s_per_lap ?? fullRow?.long_run_deg_s_per_lap ?? null,
+        baseRow.long_run_deg_s_per_lap ??
+        fullRow?.long_run_deg_s_per_lap ??
+        null,
     };
   });
 
@@ -734,14 +769,18 @@ export function PitWallWorkspace() {
 
   const activeQualiDriver = createMemo(() => {
     const rows = qualiStandings();
-    return rows.find((r) => r.driver_number === activeDriverNum()) ?? rows[0] ?? null;
+    return (
+      rows.find((r) => r.driver_number === activeDriverNum()) ?? rows[0] ?? null
+    );
   });
 
   // Synthesize a Lap-0 starting grid frame for the 3D circuit during Pre-race simulation mode.
   const preraceStageFrame = createMemo<LapTimelineFrame | null>(() => {
     const pr = preraceBundle();
     if (!pr || pr.driver_forecasts.length === 0) return null;
-    const byGrid = [...pr.driver_forecasts].sort((a, b) => a.grid_position - b.grid_position);
+    const byGrid = [...pr.driver_forecasts].sort(
+      (a, b) => a.grid_position - b.grid_position,
+    );
     return {
       lap_number: 1,
       track_status: "GREEN",
@@ -753,7 +792,10 @@ export function PitWallWorkspace() {
         driver_code: row.driver_code,
         team_name: row.team_name,
         live_position: row.grid_position,
-        pit_corrected_position: Math.max(1, Math.round(row.expected_finish_pos)),
+        pit_corrected_position: Math.max(
+          1,
+          Math.round(row.expected_finish_pos),
+        ),
         stops_completed: 0,
         compound: row.start_compound,
         tyre_age: 0,
@@ -771,18 +813,24 @@ export function PitWallWorkspace() {
 
   const activePreraceDriver = createMemo(() => {
     const rows = preraceBundle()?.driver_forecasts ?? [];
-    return rows.find((r) => r.driver_number === activeDriverNum()) ?? rows[0] ?? null;
+    return (
+      rows.find((r) => r.driver_number === activeDriverNum()) ?? rows[0] ?? null
+    );
   });
 
   const undercutThreat = createMemo(() =>
-    activeSession() === "race" ? detectUndercutThreat(currentFrame(), activeDriverNum()) : null,
+    activeSession() === "race"
+      ? detectUndercutThreat(currentFrame(), activeDriverNum())
+      : null,
   );
 
   const deskGrid = createMemo(() => {
     const b = caseBundle();
     if (!b) return null;
     if (!useCurrentLapGrid() && pitWallMode() === "replay") return b.sim_grid;
-    return buildCausalGridAtLap(b, safeLapNumber(), "baseline")?.grid ?? b.sim_grid;
+    return (
+      buildCausalGridAtLap(b, safeLapNumber(), "baseline")?.grid ?? b.sim_grid
+    );
   });
 
   const visibleScoredPoints = createMemo(() => {
@@ -804,17 +852,24 @@ export function PitWallWorkspace() {
 
   const defaultCompound = createMemo<DryCompound>(() => {
     const b = caseBundle();
-    return b?.regret_curve.options.find((o) => o.next_compound !== null)?.next_compound ?? "HARD";
+    return (
+      b?.regret_curve.options.find((o) => o.next_compound !== null)
+        ?.next_compound ?? "HARD"
+    );
   });
 
   const caseChoices = createMemo(() => {
     const m = manifest();
     if (!m || m.case_studies.length === 0) return FALLBACK_CASES;
-    return m.case_studies.map((c) => ({ slug: c.slug, label: `${c.year} ${c.circuit}` }));
+    return m.case_studies.map((c) => ({
+      slug: c.slug,
+      label: `${c.year} ${c.circuit}`,
+    }));
   });
 
   const sessionTitleLabel = createMemo(() => {
-    if (activeSession() === "practice") return practiceBundle()?.session_name ?? "Practice 2";
+    if (activeSession() === "practice")
+      return practiceBundle()?.session_name ?? "Practice 2";
     if (activeSession() === "qualifying") return `Qualifying · ${qualiStage()}`;
     if (activeSession() === "prerace") return "Pre-race simulation";
     return "Grand Prix";
@@ -825,9 +880,16 @@ export function PitWallWorkspace() {
       <AppShellNav activeRoute="pitwall" floating />
 
       {/* Full-Viewport Interactive 3D Weekend Hero */}
-      <section {...stylex.attrs(s.heroStage)} aria-label="Live 3D Pit Wall Stage">
+      <section
+        {...stylex.attrs(s.heroStage)}
+        aria-label="Live 3D Pit Wall Stage"
+      >
         <TrackWebGPUStage
-          trackSlug={activeSession() === "qualifying" ? selectedQualiSlug() : selectedCaseSlug()}
+          trackSlug={
+            activeSession() === "qualifying"
+              ? selectedQualiSlug()
+              : selectedCaseSlug()
+          }
           frame={
             activeSession() === "race"
               ? currentFrame()
@@ -846,7 +908,8 @@ export function PitWallWorkspace() {
           fullBleed
           overlayMode={activeSession() === "qualifying" ? "qualifying" : "race"}
           gpsSpline={
-            activeSession() === "qualifying" || selectedCaseSlug() === qualiBundle()?.slug
+            activeSession() === "qualifying" ||
+            selectedCaseSlug() === qualiBundle()?.slug
               ? qualiBundle()?.gps_spline
               : undefined
           }
@@ -870,10 +933,15 @@ export function PitWallWorkspace() {
               id="case-select"
               aria-label="Select Grand Prix"
               value={selectedCaseSlug()}
-              {...stylex.attrs(s.raceSelect, isLightTheme() && s.raceSelectLight)}
+              {...stylex.attrs(
+                s.raceSelect,
+                isLightTheme() && s.raceSelectLight,
+              )}
               onChange={(e) => void loadCaseSlug(e.currentTarget.value)}
             >
-              <For each={caseChoices()}>{(c) => <option value={c.slug}>{c.label}</option>}</For>
+              <For each={caseChoices()}>
+                {(c) => <option value={c.slug}>{c.label}</option>}
+              </For>
             </select>
 
             <div
@@ -885,7 +953,10 @@ export function PitWallWorkspace() {
                 id="session-practice-btn"
                 type="button"
                 aria-pressed={activeSession() === "practice" ? "true" : "false"}
-                {...stylex.attrs(s.segBtn, activeSession() === "practice" && s.segBtnActive)}
+                {...stylex.attrs(
+                  s.segBtn,
+                  activeSession() === "practice" && s.segBtnActive,
+                )}
                 onClick={() => switchSession("practice")}
               >
                 Practice
@@ -893,8 +964,13 @@ export function PitWallWorkspace() {
               <button
                 id="session-qualifying-btn"
                 type="button"
-                aria-pressed={activeSession() === "qualifying" ? "true" : "false"}
-                {...stylex.attrs(s.segBtn, activeSession() === "qualifying" && s.segBtnActive)}
+                aria-pressed={
+                  activeSession() === "qualifying" ? "true" : "false"
+                }
+                {...stylex.attrs(
+                  s.segBtn,
+                  activeSession() === "qualifying" && s.segBtnActive,
+                )}
                 onClick={() => switchSession("qualifying")}
               >
                 Qualifying
@@ -903,7 +979,10 @@ export function PitWallWorkspace() {
                 id="session-prerace-btn"
                 type="button"
                 aria-pressed={activeSession() === "prerace" ? "true" : "false"}
-                {...stylex.attrs(s.segBtn, activeSession() === "prerace" && s.segBtnActive)}
+                {...stylex.attrs(
+                  s.segBtn,
+                  activeSession() === "prerace" && s.segBtnActive,
+                )}
                 onClick={() => switchSession("prerace")}
               >
                 Pre-race
@@ -912,7 +991,10 @@ export function PitWallWorkspace() {
                 id="session-race-btn"
                 type="button"
                 aria-pressed={activeSession() === "race" ? "true" : "false"}
-                {...stylex.attrs(s.segBtn, activeSession() === "race" && s.segBtnActive)}
+                {...stylex.attrs(
+                  s.segBtn,
+                  activeSession() === "race" && s.segBtnActive,
+                )}
                 onClick={() => switchSession("race")}
               >
                 Race
@@ -928,7 +1010,10 @@ export function PitWallWorkspace() {
                 id="mode-replay-btn"
                 type="button"
                 aria-pressed={pitWallMode() === "replay" ? "true" : "false"}
-                {...stylex.attrs(s.segBtn, pitWallMode() === "replay" && s.segBtnPapaya)}
+                {...stylex.attrs(
+                  s.segBtn,
+                  pitWallMode() === "replay" && s.segBtnPapaya,
+                )}
                 onClick={() => switchMode("replay")}
               >
                 Replay
@@ -937,7 +1022,10 @@ export function PitWallWorkspace() {
                 id="mode-live-btn"
                 type="button"
                 aria-pressed={pitWallMode() === "live" ? "true" : "false"}
-                {...stylex.attrs(s.segBtn, pitWallMode() === "live" && s.segBtnPapaya)}
+                {...stylex.attrs(
+                  s.segBtn,
+                  pitWallMode() === "live" && s.segBtnPapaya,
+                )}
                 onClick={() => switchMode("live")}
               >
                 Live
@@ -947,11 +1035,21 @@ export function PitWallWorkspace() {
             <Show when={activeSession() === "race" && currentFrame()}>
               {(fr) => (
                 <>
-                  <span {...stylex.attrs(s.statusChip, isLightTheme() && s.statusChipLight)}>
+                  <span
+                    {...stylex.attrs(
+                      s.statusChip,
+                      isLightTheme() && s.statusChipLight,
+                    )}
+                  >
                     {fr().track_status} · {fr().track_temp.toFixed(1)}°C
                   </span>
                   <Show when={viewMode() === "engineer"}>
-                    <span {...stylex.attrs(s.statusChip, isLightTheme() && s.statusChipLight)}>
+                    <span
+                      {...stylex.attrs(
+                        s.statusChip,
+                        isLightTheme() && s.statusChipLight,
+                      )}
+                    >
                       5-lap Safety Car risk{" "}
                       {fr().sc_hazard_next5 !== null
                         ? `${(fr().sc_hazard_next5! * 100).toFixed(1)}%`
@@ -963,7 +1061,9 @@ export function PitWallWorkspace() {
             </Show>
 
             <Show when={undercutThreat()}>
-              {(threat) => <span {...stylex.attrs(s.alertChip)}>{threat().label}</span>}
+              {(threat) => (
+                <span {...stylex.attrs(s.alertChip)}>{threat().label}</span>
+              )}
             </Show>
           </div>
         </div>
@@ -976,7 +1076,8 @@ export function PitWallWorkspace() {
           <Show when={activeSession() === "race"}>
             <div {...stylex.attrs(s.towerHead)}>
               <span>
-                {pitWallMode() === "live" ? "LIVE" : "RACE"} · LAP {safeLapNumber()}
+                {pitWallMode() === "live" ? "LIVE" : "RACE"} · LAP{" "}
+                {safeLapNumber()}
               </span>
               <span>{viewMode() === "engineer" ? "PIT %" : "TYRE"}</span>
             </div>
@@ -991,11 +1092,15 @@ export function PitWallWorkspace() {
                       {...stylex.attrs(s.towerRow, isSel && s.towerRowTarget)}
                       onClick={() => setFocusedDriver(car.driver_number)}
                     >
-                      <span style={{ color: "#8a909e" }}>P{car.live_position}</span>
+                      <span style={{ color: "#8a909e" }}>
+                        P{car.live_position}
+                      </span>
                       <strong>{car.driver_code}</strong>
                       <span
                         {...stylex.attrs(s.compDot)}
-                        style={{ "background-color": compoundColor(car.compound) }}
+                        style={{
+                          "background-color": compoundColor(car.compound),
+                        }}
                       >
                         {compoundLetter(car.compound)}
                       </span>
@@ -1044,7 +1149,9 @@ export function PitWallWorkspace() {
                       <strong>{row.driver_code}</strong>
                       <span
                         {...stylex.attrs(s.compDot)}
-                        style={{ "background-color": compoundColor(row.best_compound) }}
+                        style={{
+                          "background-color": compoundColor(row.best_compound),
+                        }}
                       >
                         {compoundLetter(row.best_compound)}
                       </span>
@@ -1060,7 +1167,8 @@ export function PitWallWorkspace() {
                           "font-size": "11px",
                         }}
                       >
-                        {viewMode() === "engineer" && row.long_run_pace_s !== null
+                        {viewMode() === "engineer" &&
+                        row.long_run_pace_s !== null
                           ? `${row.long_run_pace_s.toFixed(1)}s`
                           : `${row.laps_completed}L`}
                       </span>
@@ -1143,7 +1251,9 @@ export function PitWallWorkspace() {
                       <strong>{row.driver_code}</strong>
                       <span
                         {...stylex.attrs(s.compDot)}
-                        style={{ "background-color": compoundColor(row.start_compound) }}
+                        style={{
+                          "background-color": compoundColor(row.start_compound),
+                        }}
                       >
                         {compoundLetter(row.start_compound)}
                       </span>
@@ -1299,24 +1409,31 @@ export function PitWallWorkspace() {
                 {drv().driver_code} · P{drv().position}
               </div>
               <div {...stylex.attrs(s.hudCallBox)}>
-                <div {...stylex.attrs(s.hudCallStamp)}>{fmtSecLap(drv().best_lap_s)}</div>
+                <div {...stylex.attrs(s.hudCallStamp)}>
+                  {fmtSecLap(drv().best_lap_s)}
+                </div>
                 <div {...stylex.attrs(s.hudCallMeta)}>
                   Best on {drv().best_compound} · Top speed{" "}
-                  {drv().top_speed_kph ? `${drv().top_speed_kph!.toFixed(0)} kph` : "—"}
+                  {drv().top_speed_kph
+                    ? `${drv().top_speed_kph!.toFixed(0)} kph`
+                    : "—"}
                 </div>
               </div>
               <div {...stylex.attrs(s.hudMetaGrid)}>
                 <div>
                   <div {...stylex.attrs(s.hudLabel)}>Best sectors</div>
                   <div {...stylex.attrs(s.hudVal)}>
-                    {drv().best_s1_s?.toFixed(1) ?? "—"} / {drv().best_s2_s?.toFixed(1) ?? "—"} /{" "}
+                    {drv().best_s1_s?.toFixed(1) ?? "—"} /{" "}
+                    {drv().best_s2_s?.toFixed(1) ?? "—"} /{" "}
                     {drv().best_s3_s?.toFixed(1) ?? "—"}
                   </div>
                 </div>
                 <div>
                   <div {...stylex.attrs(s.hudLabel)}>Gap to P1</div>
                   <div {...stylex.attrs(s.hudVal)}>
-                    {drv().gap_to_best_s === 0 ? "Leader" : `+${drv().gap_to_best_s.toFixed(3)}s`}
+                    {drv().gap_to_best_s === 0
+                      ? "Leader"
+                      : `+${drv().gap_to_best_s.toFixed(3)}s`}
                   </div>
                 </div>
                 <Show when={viewMode() === "engineer"}>
@@ -1376,23 +1493,30 @@ export function PitWallWorkspace() {
               </div>
               <div {...stylex.attrs(s.hudCallBox)}>
                 <div {...stylex.attrs(s.hudCallStamp)}>
-                  Release +{qualiBundle()?.release_window.optimal_release_offset_s ?? 0}s
+                  Release +
+                  {qualiBundle()?.release_window.optimal_release_offset_s ?? 0}s
                 </div>
                 <div {...stylex.attrs(s.hudCallMeta)}>
                   Clean-air score{" "}
-                  {(qualiBundle()?.release_window.optimal_clean_air_score ?? 0).toFixed(0)}/100 ·{" "}
-                  {drv().tyre_advice}
+                  {(
+                    qualiBundle()?.release_window.optimal_clean_air_score ?? 0
+                  ).toFixed(0)}
+                  /100 · {drv().tyre_advice}
                 </div>
               </div>
               <div {...stylex.attrs(s.hudMetaGrid)}>
                 <div>
                   <div {...stylex.attrs(s.hudLabel)}>Best lap</div>
-                  <div {...stylex.attrs(s.hudVal)}>{fmtSecLap(drv().best_lap_s)}</div>
+                  <div {...stylex.attrs(s.hudVal)}>
+                    {fmtSecLap(drv().best_lap_s)}
+                  </div>
                 </div>
                 <div>
                   <div {...stylex.attrs(s.hudLabel)}>Gap to pole</div>
                   <div {...stylex.attrs(s.hudVal)}>
-                    {drv().gap_to_pole_s === 0 ? "Pole" : `+${drv().gap_to_pole_s.toFixed(3)}s`}
+                    {drv().gap_to_pole_s === 0
+                      ? "Pole"
+                      : `+${drv().gap_to_pole_s.toFixed(3)}s`}
                   </div>
                 </div>
                 <Show when={viewMode() === "engineer"}>
@@ -1406,7 +1530,10 @@ export function PitWallWorkspace() {
                   <div>
                     <div {...stylex.attrs(s.hudLabel)}>Track evolution</div>
                     <div {...stylex.attrs(s.hudVal)}>
-                      {(qualiBundle()?.track_evolution.slope_s_per_min ?? 0).toFixed(4)} s/m
+                      {(
+                        qualiBundle()?.track_evolution.slope_s_per_min ?? 0
+                      ).toFixed(4)}{" "}
+                      s/m
                     </div>
                   </div>
                 </Show>
@@ -1453,7 +1580,8 @@ export function PitWallWorkspace() {
                   {(drv().prob_podium * 100).toFixed(0)}%
                 </div>
                 <div {...stylex.attrs(s.hudCallMeta)}>
-                  Start {drv().start_compound} · Expected {drv().expected_points.toFixed(1)} pts
+                  Start {drv().start_compound} · Expected{" "}
+                  {drv().expected_points.toFixed(1)} pts
                 </div>
               </div>
               <div {...stylex.attrs(s.hudMetaGrid)}>
@@ -1465,7 +1593,9 @@ export function PitWallWorkspace() {
                 </div>
                 <div>
                   <div {...stylex.attrs(s.hudLabel)}>Points chance</div>
-                  <div {...stylex.attrs(s.hudVal)}>{(drv().prob_points * 100).toFixed(0)}%</div>
+                  <div {...stylex.attrs(s.hudVal)}>
+                    {(drv().prob_points * 100).toFixed(0)}%
+                  </div>
                 </div>
                 <Show when={viewMode() === "engineer"}>
                   <div>
@@ -1504,7 +1634,10 @@ export function PitWallWorkspace() {
             </button>
             <button
               type="button"
-              {...stylex.attrs(s.camBtn, camMode() === "chase" && s.camBtnActive)}
+              {...stylex.attrs(
+                s.camBtn,
+                camMode() === "chase" && s.camBtnActive,
+              )}
               onClick={() => setCamMode("chase")}
             >
               Chase
@@ -1530,7 +1663,11 @@ export function PitWallWorkspace() {
               <div {...stylex.attrs(s.scrubberRow)}>
                 <span
                   class="mono"
-                  style={{ "font-size": "12px", "font-weight": "700", "white-space": "nowrap" }}
+                  style={{
+                    "font-size": "12px",
+                    "font-weight": "700",
+                    "white-space": "nowrap",
+                  }}
                 >
                   {pitWallMode() === "live"
                     ? `LIVE L${safeLapNumber()} / ${liveLap()}`
@@ -1554,10 +1691,14 @@ export function PitWallWorkspace() {
               <div {...stylex.attrs(s.scrubberRow)}>
                 <span
                   class="mono"
-                  style={{ "font-size": "12px", "font-weight": "700", "white-space": "nowrap" }}
+                  style={{
+                    "font-size": "12px",
+                    "font-weight": "700",
+                    "white-space": "nowrap",
+                  }}
                 >
-                  FP2 {activePracticeFrame()?.elapsed_min ?? pb().duration_min} /{" "}
-                  {pb().duration_min}m
+                  FP2 {activePracticeFrame()?.elapsed_min ?? pb().duration_min}{" "}
+                  / {pb().duration_min}m
                 </span>
                 <input
                   id="practice-scrubber"
@@ -1566,19 +1707,27 @@ export function PitWallWorkspace() {
                   max={String(Math.max(0, pb().timeline.length - 1))}
                   value={String(practiceStepIdx())}
                   aria-label="Practice session minute scrubber"
-                  onInput={(e) => setPracticeStepIdx(Number(e.currentTarget.value))}
+                  onInput={(e) =>
+                    setPracticeStepIdx(Number(e.currentTarget.value))
+                  }
                 />
               </div>
             )}
           </Show>
 
           <Show when={activeSession() === "qualifying"}>
-            <div {...stylex.attrs(s.dockGroup)} style={{ "justify-content": "center" }}>
+            <div
+              {...stylex.attrs(s.dockGroup)}
+              style={{ "justify-content": "center" }}
+            >
               <For each={["Q1", "Q2", "Q3"] as const}>
                 {(st) => (
                   <button
                     type="button"
-                    {...stylex.attrs(s.camBtn, qualiStage() === st && s.camBtnActive)}
+                    {...stylex.attrs(
+                      s.camBtn,
+                      qualiStage() === st && s.camBtnActive,
+                    )}
                     onClick={() => setQualiStage(st)}
                   >
                     {st}
@@ -1590,10 +1739,17 @@ export function PitWallWorkspace() {
 
           <Show when={activeSession() === "prerace" && preraceBundle()}>
             {(pr) => (
-              <div {...stylex.attrs(s.dockGroup)} style={{ "justify-content": "center" }}>
+              <div
+                {...stylex.attrs(s.dockGroup)}
+                style={{ "justify-content": "center" }}
+              >
                 <span
                   class="mono"
-                  style={{ "font-size": "12px", "font-weight": "700", "white-space": "nowrap" }}
+                  style={{
+                    "font-size": "12px",
+                    "font-weight": "700",
+                    "white-space": "nowrap",
+                  }}
                 >
                   LAP 0 TO {pr().total_laps} · {pr().n_rollouts} ROLLOUTS
                 </span>
@@ -1602,7 +1758,9 @@ export function PitWallWorkspace() {
           </Show>
 
           <Show
-            when={activeSession() === "qualifying" || activeSession() === "prerace"}
+            when={
+              activeSession() === "qualifying" || activeSession() === "prerace"
+            }
             fallback={
               <Show
                 when={pitWallMode() === "live"}
@@ -1615,7 +1773,10 @@ export function PitWallWorkspace() {
                         {...stylex.attrs(s.camBtn)}
                         onClick={() =>
                           setPracticeStepIdx(
-                            Math.max(0, (practiceBundle()?.timeline.length ?? 1) - 1),
+                            Math.max(
+                              0,
+                              (practiceBundle()?.timeline.length ?? 1) - 1,
+                            ),
                           )
                         }
                       >
@@ -1650,7 +1811,10 @@ export function PitWallWorkspace() {
                     {...stylex.attrs(s.camBtn)}
                     onClick={() => {
                       if (activeSession() === "practice") {
-                        const maxIdx = Math.max(0, (practiceBundle()?.timeline.length ?? 1) - 1);
+                        const maxIdx = Math.max(
+                          0,
+                          (practiceBundle()?.timeline.length ?? 1) - 1,
+                        );
                         setPracticeStepIdx((i) => Math.min(maxIdx, i + 1));
                       } else {
                         const maxL = caseBundle()?.total_laps ?? 57;
@@ -1666,10 +1830,16 @@ export function PitWallWorkspace() {
                     type="button"
                     {...stylex.attrs(s.camBtn)}
                     onClick={() =>
-                      setLivePaceMs((ms) => (ms === 1800 ? 900 : ms === 900 ? 3500 : 1800))
+                      setLivePaceMs((ms) =>
+                        ms === 1800 ? 900 : ms === 900 ? 3500 : 1800,
+                      )
                     }
                   >
-                    {livePaceMs() === 900 ? "Fast" : livePaceMs() === 3500 ? "Slow" : "1x"}
+                    {livePaceMs() === 900
+                      ? "Fast"
+                      : livePaceMs() === 3500
+                        ? "Slow"
+                        : "1x"}
                   </button>
                 </div>
               </Show>
@@ -1694,7 +1864,13 @@ export function PitWallWorkspace() {
       {/* Below-the-Fold Session-Scoped Desk */}
       <main id="strategy-desk" {...stylex.attrs(s.deskWrap)}>
         <Show when={storeError()}>
-          <div style={{ color: "#ff2e4c", "font-family": "var(--font-mono)", "font-size": "13px" }}>
+          <div
+            style={{
+              color: "#ff2e4c",
+              "font-family": "var(--font-mono)",
+              "font-size": "13px",
+            }}
+          >
             {storeError()}
           </div>
         </Show>
@@ -1718,7 +1894,9 @@ export function PitWallWorkspace() {
                   setRejoinPitLap(lap);
                   setRejoinDelayS(delay);
                 }}
-                onJumpToLap={(lap) => setLapNumber(Math.min(lap, effectiveMaxLap()))}
+                onJumpToLap={(lap) =>
+                  setLapNumber(Math.min(lap, effectiveMaxLap()))
+                }
               />
 
               <LiveRaceForecastPanel
@@ -1737,7 +1915,9 @@ export function PitWallWorkspace() {
                 circuit={b().circuit}
                 currentLap={safeLapNumber()}
                 totalLaps={b().total_laps}
-                framesUpToLap={b().lap_timeline.filter((f) => f.lap_number <= safeLapNumber())}
+                framesUpToLap={b().lap_timeline.filter(
+                  (f) => f.lap_number <= safeLapNumber(),
+                )}
                 rainfallNow={currentFrame()?.rainfall ?? 0}
               />
 
@@ -1746,12 +1926,24 @@ export function PitWallWorkspace() {
                 fallback={
                   <div {...stylex.attrs(s.unlockBanner)}>
                     <div>
-                      <strong style={{ "font-family": "var(--font-display)", "font-size": "16px" }}>
+                      <strong
+                        style={{
+                          "font-family": "var(--font-display)",
+                          "font-size": "16px",
+                        }}
+                      >
                         Engineer view unlocks full strategy solvers
                       </strong>
-                      <p style={{ margin: "4px 0 0", color: "#9298a6", "font-size": "13.5px" }}>
-                        Switch to Engineer view for the 20-car Monte Carlo sensitivity sliders,
-                        two-car Nash payoff matrix, and 5-lap causal Kalman forecast chart.
+                      <p
+                        style={{
+                          margin: "4px 0 0",
+                          color: "#9298a6",
+                          "font-size": "13.5px",
+                        }}
+                      >
+                        Switch to Engineer view for the 20-car Monte Carlo
+                        sensitivity sliders, two-car Nash payoff matrix, and
+                        5-lap causal Kalman forecast chart.
                       </p>
                     </div>
                     <button
@@ -1765,24 +1957,76 @@ export function PitWallWorkspace() {
                   </div>
                 }
               >
-                <section style={{ display: "flex", "flex-direction": "column", gap: "22px" }}>
+                <section
+                  style={{
+                    display: "flex",
+                    "flex-direction": "column",
+                    gap: "22px",
+                  }}
+                >
+                  <RaceTraceChart
+                    bundle={b()}
+                    currentLap={safeLapNumber()}
+                    targetDriverNumber={activeDriverNum()}
+                    onSelectDriver={(dn) => setFocusedDriver(dn)}
+                    onSelectRejoinOverlay={(lap, delay) => {
+                      setRejoinPitLap(lap);
+                      setRejoinDelayS(delay);
+                    }}
+                  />
+
+                  <StrategyDeskPanel
+                    bundle={b()}
+                    practiceBundle={practiceBundle()}
+                    qualiBundle={qualiBundle()}
+                    currentLap={safeLapNumber()}
+                    targetDriverNumber={activeDriverNum()}
+                    onSelectDriver={(dn) => setFocusedDriver(dn)}
+                  />
+
+                  <EngineerTimingBoard
+                    bundle={b()}
+                    practiceBundle={practiceBundle()}
+                    qualiBundle={qualiBundle()}
+                    liveForecast={null}
+                    currentLap={safeLapNumber()}
+                    targetDriverNumber={activeDriverNum()}
+                    onSelectDriver={(dn) => setFocusedDriver(dn)}
+                    onJumpToLap={(lap) =>
+                      setLapNumber(Math.min(lap, effectiveMaxLap()))
+                    }
+                  />
+                </section>
+
+                <section
+                  style={{
+                    display: "flex",
+                    "flex-direction": "column",
+                    gap: "22px",
+                  }}
+                >
                   <div {...stylex.attrs(s.bandHead)}>
                     <div>
                       <h2 {...stylex.attrs(s.bandTitle)}>
                         Pit-window simulation and undercut game theory
                       </h2>
                       <p {...stylex.attrs(s.bandLead)}>
-                        Pitting one lap early gives fresh tyres to pass the car ahead. That undercut
-                        fails if pit-lane loss drops you behind midfield traffic. The 20-car
-                        simulator below replays the remaining laps under shared random scenarios,
-                        then solves the Stackelberg and Nash pit game against your nearest rival.
+                        Pitting one lap early gives fresh tyres to pass the car
+                        ahead. That undercut fails if pit-lane loss drops you
+                        behind midfield traffic. The 20-car simulator below
+                        replays the remaining laps under shared random
+                        scenarios, then solves the Stackelberg and Nash pit game
+                        against your nearest rival.
                       </p>
                     </div>
                     <div {...stylex.attrs(s.gridToggleRow)}>
                       <Show when={pitWallMode() === "replay"}>
                         <button
                           type="button"
-                          {...stylex.attrs(s.camBtn, useCurrentLapGrid() && s.camBtnActive)}
+                          {...stylex.attrs(
+                            s.camBtn,
+                            useCurrentLapGrid() && s.camBtnActive,
+                          )}
                           onClick={() => setUseCurrentLapGrid((v) => !v)}
                         >
                           {useCurrentLapGrid()
@@ -1801,27 +2045,40 @@ export function PitWallWorkspace() {
                     defaultDriverNumber={activeDriverNum()}
                     defaultCompound={defaultCompound()}
                     candidateLaps={candidateLaps()}
-                    actualPitLap={pitWallMode() === "replay" ? b().actual_pit_lap : null}
+                    actualPitLap={
+                      pitWallMode() === "replay" ? b().actual_pit_lap : null
+                    }
                     onSelectPitLap={(lap, delay) => {
                       setRejoinPitLap(lap);
                       setRejoinDelayS(delay);
                     }}
                   />
 
-                  <NashDuelPanel grid={deskGrid()} defaultEgoNumber={activeDriverNum()} />
+                  <NashDuelPanel
+                    grid={deskGrid()}
+                    defaultEgoNumber={activeDriverNum()}
+                  />
                 </section>
 
-                <section style={{ display: "flex", "flex-direction": "column", gap: "22px" }}>
+                <section
+                  style={{
+                    display: "flex",
+                    "flex-direction": "column",
+                    gap: "22px",
+                  }}
+                >
                   <div {...stylex.attrs(s.bandHead)}>
                     <div>
                       <h2 {...stylex.attrs(s.bandTitle)}>
                         5-lap causal pace forecast and adaptive uncertainty
                       </h2>
                       <p {...stylex.attrs(s.bandLead)}>
-                        Pitwall locked in every forecast on this chart 5 laps before{" "}
-                        {b().target_driver_code} ran that lap. The ML-1 model corrects a recursive
-                        Kalman pace filter with residual gradient-boosted trees. OnlineACI widens or
-                        tightens the shaded 80% band after each lap as track grip shifts.
+                        Pitwall locked in every forecast on this chart 5 laps
+                        before {b().target_driver_code} ran that lap. The ML-1
+                        model corrects a recursive Kalman pace filter with
+                        residual gradient-boosted trees. OnlineACI widens or
+                        tightens the shaded 80% band after each lap as track
+                        grip shifts.
                       </p>
                     </div>
                     <Link to="/learn" {...stylex.attrs(s.editorialLink)}>
@@ -1831,7 +2088,11 @@ export function PitWallWorkspace() {
 
                   <ScoredPaceChart
                     points={visibleScoredPoints()}
-                    decisionLap={pitWallMode() === "live" ? safeLapNumber() : b().decision_lap}
+                    decisionLap={
+                      pitWallMode() === "live"
+                        ? safeLapNumber()
+                        : b().decision_lap
+                    }
                     circuit={b().circuit}
                   />
                 </section>
@@ -1873,12 +2134,24 @@ export function PitWallWorkspace() {
             fallback={
               <div {...stylex.attrs(s.unlockBanner)}>
                 <div>
-                  <strong style={{ "font-family": "var(--font-display)", "font-size": "16px" }}>
+                  <strong
+                    style={{
+                      "font-family": "var(--font-display)",
+                      "font-size": "16px",
+                    }}
+                  >
                     Engineer view unlocks Q3 release windows and track evolution
                   </strong>
-                  <p style={{ margin: "4px 0 0", color: "#9298a6", "font-size": "13.5px" }}>
-                    Switch to Engineer view for the 120-second Q3 clean-air slot grid, within-driver
-                    Huber evolution curve, and Q1, Q2, and Q3 advancement probabilities.
+                  <p
+                    style={{
+                      margin: "4px 0 0",
+                      color: "#9298a6",
+                      "font-size": "13.5px",
+                    }}
+                  >
+                    Switch to Engineer view for the 120-second Q3 clean-air slot
+                    grid, within-driver Huber evolution curve, and Q1, Q2, and
+                    Q3 advancement probabilities.
                   </p>
                 </div>
                 <button

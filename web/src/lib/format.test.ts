@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { buildCausalStints, compoundLetter, formatTimingGap, summarizeWhatIfPit } from "./format";
-import type { LapTimelineCarFrame, LapTimelineFrame, PitWindowRegretCurve } from "../types";
+import {
+  buildCausalStints,
+  compoundLetter,
+  formatTimingGap,
+  summarizeWhatIfPit,
+} from "./format";
+import type {
+  LapTimelineCarFrame,
+  LapTimelineFrame,
+  PitWindowRegretCurve,
+} from "../types";
 
 describe("web telemetry formatters", () => {
   it("maps tyre compound initials cleanly", () => {
@@ -63,7 +72,11 @@ describe("web telemetry formatters", () => {
       cars,
     };
     const stints = buildCausalStints([frame], 0);
-    expect(stints.get(81)?.[0]).toEqual({ compound: "SOFT", startLap: 11, endLap: 11 });
+    expect(stints.get(81)?.[0]).toEqual({
+      compound: "SOFT",
+      startLap: 11,
+      endLap: 11,
+    });
   });
 
   it("summarizes counterfactual what-if pit laps", () => {

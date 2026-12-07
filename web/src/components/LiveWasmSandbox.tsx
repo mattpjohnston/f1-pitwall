@@ -1,5 +1,12 @@
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onSettled,
+  Show,
+} from "solid-js";
 import { tokens } from "../styles/tokens.stylex";
 import type {
   DryCompound,
@@ -7,7 +14,11 @@ import type {
   PitWindowRegretCurve,
   SimInitialGrid,
 } from "../types";
-import type { WasmSweepError, WasmSweepRequest, WasmSweepResponse } from "../workers/sim.worker";
+import type {
+  WasmSweepError,
+  WasmSweepRequest,
+  WasmSweepResponse,
+} from "../workers/sim.worker";
 
 export interface LiveWasmSandboxProps {
   grid: SimInitialGrid | null;
@@ -155,7 +166,9 @@ const styles = stylex.create({
 
 export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
   const [driverNum, setDriverNum] = createSignal(props.defaultDriverNumber);
-  const [compound, setCompound] = createSignal<DryCompound>(props.defaultCompound);
+  const [compound, setCompound] = createSignal<DryCompound>(
+    props.defaultCompound,
+  );
   const [scMult, setScMult] = createSignal(1.0);
   const [paceShift, setPaceShift] = createSignal(0.0);
   const [rivalMult, setRivalMult] = createSignal(1.0);
@@ -164,14 +177,21 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
   const [running, setRunning] = createSignal(false);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
   const [elapsedMs, setElapsedMs] = createSignal<number | null>(null);
-  const [liveCurve, setLiveCurve] = createSignal<PitWindowRegretCurve | null>(null);
+  const [liveCurve, setLiveCurve] = createSignal<PitWindowRegretCurve | null>(
+    null,
+  );
   const [liveJoint, setLiveJoint] = createSignal<JointStrategyOption[]>([]);
 
   let workerRef: Worker | null = null;
   let seq = 0;
 
   createEffect(
-    () => [props.defaultDriverNumber, props.defaultCompound, props.grid?.session_key] as const,
+    () =>
+      [
+        props.defaultDriverNumber,
+        props.defaultCompound,
+        props.grid?.session_key,
+      ] as const,
     ([dn, comp]) => {
       setDriverNum(dn);
       setCompound(comp);
@@ -183,10 +203,15 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
   );
 
   onSettled(() => {
-    const worker = new Worker(new URL("../workers/sim.worker.ts", import.meta.url), {
-      type: "module",
-    });
-    worker.onmessage = (ev: MessageEvent<WasmSweepResponse | WasmSweepError>) => {
+    const worker = new Worker(
+      new URL("../workers/sim.worker.ts", import.meta.url),
+      {
+        type: "module",
+      },
+    );
+    worker.onmessage = (
+      ev: MessageEvent<WasmSweepResponse | WasmSweepError>,
+    ) => {
       const msg = ev.data;
       if (msg.requestId !== seq) return;
       setRunning(false);
@@ -237,7 +262,8 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
       driverNumber: driverNum(),
       candidatePitLaps: cands,
       nextCompound: compound(),
-      actualPitLap: driverNum() === props.defaultDriverNumber ? props.actualPitLap : null,
+      actualPitLap:
+        driverNum() === props.defaultDriverNumber ? props.actualPitLap : null,
       stop2Laps: mid > cands[0] + 8 && mid < grid.total_laps - 2 ? [mid] : null,
       stop2Compounds: ["MEDIUM", "HARD"],
       perturbation: {
@@ -268,10 +294,12 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
         >
           <div {...stylex.attrs(styles.headRow)}>
             <div>
-              <h4 {...stylex.attrs(styles.title)}>Live 20-car Monte Carlo race simulator</h4>
+              <h4 {...stylex.attrs(styles.title)}>
+                Live 20-car Monte Carlo race simulator
+              </h4>
               <p {...stylex.attrs(styles.subtitle)}>
-                Runs 20 coupled cars from the Lap {grid().decision_lap} race order to compare pit
-                laps and tyre compounds.
+                Runs 20 coupled cars from the Lap {grid().decision_lap} race
+                order to compare pit laps and tyre compounds.
               </p>
             </div>
             <span id="wasm-latency" {...stylex.attrs(styles.latencyBadge)}>
@@ -306,7 +334,9 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
                 id="wasm-compound-select"
                 {...stylex.attrs(styles.input)}
                 value={compound()}
-                onChange={(e) => setCompound(e.currentTarget.value as DryCompound)}
+                onChange={(e) =>
+                  setCompound(e.currentTarget.value as DryCompound)
+                }
               >
                 <option value="SOFT">SOFT</option>
                 <option value="MEDIUM">MEDIUM</option>
@@ -378,7 +408,9 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
               {running() ? "Running simulation..." : "Run strategy simulation"}
             </button>
             <Show when={errorMsg()}>
-              {(err) => <span {...stylex.attrs(styles.statusText)}>Error: {err()}</span>}
+              {(err) => (
+                <span {...stylex.attrs(styles.statusText)}>Error: {err()}</span>
+              )}
             </Show>
           </div>
 
@@ -387,8 +419,9 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
               <div id="wasm-results" {...stylex.attrs(styles.resultsGrid)}>
                 <div {...stylex.attrs(styles.miniCard)}>
                   <strong style={{ "font-size": "13px" }}>
-                    Pit-window expected points for {curve().driver_code}: best Lap{" "}
-                    {curve().best_pit_lap ?? "-"} at {curve().best_expected_points.toFixed(2)} pts
+                    Pit-window expected points for {curve().driver_code}: best
+                    Lap {curve().best_pit_lap ?? "-"} at{" "}
+                    {curve().best_expected_points.toFixed(2)} pts
                   </strong>
                   <For each={curve().options}>
                     {(opt) => {
@@ -418,7 +451,9 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
                               style={{ width: `${pct.toFixed(1)}%` }}
                             />
                           </div>
-                          <span class="mono">{opt.expected_points.toFixed(2)} pts</span>
+                          <span class="mono">
+                            {opt.expected_points.toFixed(2)} pts
+                          </span>
                         </div>
                       );
                     }}
@@ -437,7 +472,8 @@ export function LiveWasmSandbox(props: LiveWasmSandboxProps) {
                           <span class="mono">
                             L{j.stop1_lap}
                             {j.stop2_lap ? `+L${j.stop2_lap}` : ""} | E[P
-                            {j.expected_finish_pos.toFixed(2)}] | {j.expected_points.toFixed(2)} pts
+                            {j.expected_finish_pos.toFixed(2)}] |{" "}
+                            {j.expected_points.toFixed(2)} pts
                           </span>
                         </div>
                       )}

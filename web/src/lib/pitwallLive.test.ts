@@ -5,8 +5,15 @@ import type {
   SCTimingModelBundle,
   SimInitialGrid,
 } from "../types";
-import { buildCausalGridAtLap, computeRejoinProjection } from "./lapGridBuilder";
-import { buildLiveAlertFeed, detectPitWindowBanner, detectUndercutThreat } from "./pitwallSignals";
+import {
+  buildCausalGridAtLap,
+  computeRejoinProjection,
+} from "./lapGridBuilder";
+import {
+  buildLiveAlertFeed,
+  detectPitWindowBanner,
+  detectUndercutThreat,
+} from "./pitwallSignals";
 import { computeSafetyCarForecast, deriveCausalSCHistory } from "./scForecast";
 
 function makeBaseGrid(): SimInitialGrid {
@@ -298,8 +305,12 @@ describe("SC-HAWKES client forecast & causal history", () => {
       prevScCount: 1,
       lapsSinceLastSc: 1,
     });
-    expect(postRestart.prob_next_5_laps).toBeGreaterThan(clean.prob_next_5_laps);
-    expect(postRestart.prob_any_remaining).toBeGreaterThan(clean.prob_any_remaining);
+    expect(postRestart.prob_next_5_laps).toBeGreaterThan(
+      clean.prob_next_5_laps,
+    );
+    expect(postRestart.prob_any_remaining).toBeGreaterThan(
+      clean.prob_any_remaining,
+    );
     expect(postRestart.most_likely_lap).toBe(16);
     expect(clean.lap_profile.length).toBe(42);
   });

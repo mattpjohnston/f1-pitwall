@@ -10,7 +10,9 @@ function applyDomTheme(light: boolean): void {
   const literal = light ? "light" : "dark";
   document.documentElement.dataset.theme = literal;
   document.documentElement.style.colorScheme = literal;
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  const meta = document.querySelector<HTMLMetaElement>(
+    'meta[name="color-scheme"]',
+  );
   if (meta) meta.content = literal === "dark" ? "dark light" : "light dark";
 }
 

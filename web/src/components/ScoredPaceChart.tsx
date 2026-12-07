@@ -47,7 +47,13 @@ export function ScoredPaceChart(props: ScoredPaceChartProps) {
         bandPath: "",
         m1Path: "",
         hybPath: "",
-        dots: [] as { x: number; y: number; inside: boolean; lap: number; act: number }[],
+        dots: [] as {
+          x: number;
+          y: number;
+          inside: boolean;
+          lap: number;
+          act: number;
+        }[],
         decisionX: null as number | null,
         yTicks: [] as { y: number; label: string }[],
       };
@@ -56,7 +62,12 @@ export function ScoredPaceChart(props: ScoredPaceChartProps) {
     const laps = pts.map((p) => p.target_lap);
     const minL = Math.min(...laps);
     const maxL = Math.max(...laps);
-    const allY = pts.flatMap((p) => [p.actual_lap_s, p.hybrid_pred_s, p.aci_lo80_s, p.aci_hi80_s]);
+    const allY = pts.flatMap((p) => [
+      p.actual_lap_s,
+      p.hybrid_pred_s,
+      p.aci_lo80_s,
+      p.aci_hi80_s,
+    ]);
     const minY = Math.min(...allY) - 0.35;
     const maxY = Math.max(...allY) + 0.35;
 
@@ -70,14 +81,22 @@ export function ScoredPaceChart(props: ScoredPaceChartProps) {
     );
     const botPts = [...pts]
       .reverse()
-      .map((p) => `${xOf(p.target_lap).toFixed(1)},${yOf(p.aci_lo80_s).toFixed(1)}`);
+      .map(
+        (p) =>
+          `${xOf(p.target_lap).toFixed(1)},${yOf(p.aci_lo80_s).toFixed(1)}`,
+      );
     const bandPath = `M ${topPts.join(" L ")} L ${botPts.join(" L ")} Z`;
 
     const m1Path = `M ${pts
-      .map((p) => `${xOf(p.target_lap).toFixed(1)},${yOf(p.m1_pred_s).toFixed(1)}`)
+      .map(
+        (p) => `${xOf(p.target_lap).toFixed(1)},${yOf(p.m1_pred_s).toFixed(1)}`,
+      )
       .join(" L ")}`;
     const hybPath = `M ${pts
-      .map((p) => `${xOf(p.target_lap).toFixed(1)},${yOf(p.hybrid_pred_s).toFixed(1)}`)
+      .map(
+        (p) =>
+          `${xOf(p.target_lap).toFixed(1)},${yOf(p.hybrid_pred_s).toFixed(1)}`,
+      )
       .join(" L ")}`;
 
     const dots = pts.map((p) => ({
@@ -89,14 +108,29 @@ export function ScoredPaceChart(props: ScoredPaceChartProps) {
     }));
 
     const decisionX =
-      props.decisionLap >= minL && props.decisionLap <= maxL ? xOf(props.decisionLap) : null;
+      props.decisionLap >= minL && props.decisionLap <= maxL
+        ? xOf(props.decisionLap)
+        : null;
 
     const yTicks = [0, 0.33, 0.66, 1].map((f) => {
       const val = minY + (maxY - minY) * f;
       return { y: yOf(val), label: `${val.toFixed(1)}s` };
     });
 
-    return { W, H, padL, padR, padT, padB, bandPath, m1Path, hybPath, dots, decisionX, yTicks };
+    return {
+      W,
+      H,
+      padL,
+      padR,
+      padT,
+      padB,
+      bandPath,
+      m1Path,
+      hybPath,
+      dots,
+      decisionX,
+      yTicks,
+    };
   });
 
   return (
@@ -161,7 +195,12 @@ export function ScoredPaceChart(props: ScoredPaceChartProps) {
           stroke-width="1.5"
           stroke-dasharray="4 3"
         />
-        <path d={geom().hybPath} fill="none" stroke="#0f766e" stroke-width="2.2" />
+        <path
+          d={geom().hybPath}
+          fill="none"
+          stroke="#0f766e"
+          stroke-width="2.2"
+        />
         <For each={geom().dots}>
           {(dot) => (
             <circle
@@ -177,9 +216,9 @@ export function ScoredPaceChart(props: ScoredPaceChartProps) {
         </For>
       </svg>
       <p {...stylex.attrs(styles.legend)}>
-        Each point compares the actual lap time on {props.circuit} with the forecast locked in 5
-        laps earlier. The shaded band is the 80% OnlineACI interval, and red dots mark laps outside
-        that band.
+        Each point compares the actual lap time on {props.circuit} with the
+        forecast locked in 5 laps earlier. The shaded band is the 80% OnlineACI
+        interval, and red dots mark laps outside that band.
       </p>
     </div>
   );

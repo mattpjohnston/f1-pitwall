@@ -120,6 +120,36 @@ try {
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(SHOT_DIR, "apex-02-decision-console.png") });
 
+  // Verify Race Trace, Pit-Exit Predictor, Strategy Workbench & Engineer Timing Board
+  await page.locator("#race-trace-workbench").scrollIntoViewIfNeeded();
+  await page.waitForSelector("#pit-exit-predictor", { timeout: 10000 });
+  await page.locator("#trace-regime-vsc").click();
+  await page.locator("#pit-exit-lap-slider").fill("3");
+  await page.locator("#pit-exit-lap-slider").dispatchEvent("input");
+  await page.waitForTimeout(250);
+  await checkNoTechLeaks("Route / Engineer Race Trace");
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-11-race-trace.png") });
+
+  await page.locator("#strategy-workbench").scrollIntoViewIfNeeded();
+  await page.waitForSelector("#tab-undercut-battles", { timeout: 10000 });
+  await page.locator("#strategy-tab-tyres").click();
+  await page.waitForSelector("#tab-tyre-matrix", { timeout: 10000 });
+  await checkNoTechLeaks("Route / Engineer Tyre Matrix");
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-12-strategy-workbench.png") });
+  await page.locator("#strategy-tab-planner").click();
+  await page.waitForSelector("#tab-multi-car-planner", { timeout: 10000 });
+  await page.locator("#strategy-tab-debrief").click();
+  await page.waitForSelector("#tab-post-race-debrief", { timeout: 10000 });
+  await checkNoTechLeaks("Route / Engineer Strategy Planner & Debrief");
+
+  await page.locator("#engineer-timing-board").scrollIntoViewIfNeeded();
+  const timingRows = await page.locator("#engineer-timing-board tbody tr").count();
+  if (timingRows < 20) {
+    errors.push(`ENGINEER_TIMING_ROWS: expected 20 drivers, got ${timingRows}`);
+  }
+  await checkNoTechLeaks("Route / Engineer Timing Board");
+  await page.screenshot({ path: path.join(SHOT_DIR, "apex-13-timing-board.png") });
+
   // Verify during-race full 20-car Grand Prix winner & finish forecast
   await page.locator("#live-race-forecast").scrollIntoViewIfNeeded();
   await page.waitForSelector("#live-winner-headline", { timeout: 15000 });
@@ -234,7 +264,7 @@ try {
     console.error(JSON.stringify({ ok: false, errors }, null, 2));
     process.exit(1);
   }
-  console.log(JSON.stringify({ ok: true, screenshots: 10, errors: [] }));
+  console.log(JSON.stringify({ ok: true, screenshots: 13, errors: [] }));
 } finally {
   server.kill("SIGTERM");
 }

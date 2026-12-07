@@ -62,7 +62,11 @@ function catmullRomPoint(
   const t2 = t * t;
   const t3 = t2 * t;
   const interp = (a: number, b: number, c: number, d: number) =>
-    0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+    0.5 *
+    (2 * b +
+      (-a + c) * t +
+      (2 * a - 5 * b + 4 * c - d) * t2 +
+      (-a + 3 * b - 3 * c + d) * t3);
   return {
     x: interp(p0[0], p1[0], p2[0], p3[0]),
     y: interp(p0[1], p1[1], p2[1], p3[1]),
@@ -70,7 +74,10 @@ function catmullRomPoint(
   };
 }
 
-function buildClosedSpline(ctrl: [number, number, number][], samplesPerSeg = 22): TrackSpline {
+function buildClosedSpline(
+  ctrl: [number, number, number][],
+  samplesPerSeg = 22,
+): TrackSpline {
   const n = ctrl.length;
   const raw: Vec3[] = [];
   for (let i = 0; i < n; i++) {

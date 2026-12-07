@@ -115,7 +115,10 @@ const styles = stylex.create({
   },
 });
 
-function buildCircuitGeometry(slug: string, gpsSpline?: readonly GpsTrackPoint[]): BuiltCircuit {
+function buildCircuitGeometry(
+  slug: string,
+  gpsSpline?: readonly GpsTrackPoint[],
+): BuiltCircuit {
   const prof = getTrackProfile(slug);
   const rawPts: { x: number; y: number; z: number }[] = [];
   let usesRealGps = false;
@@ -345,13 +348,21 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
         ctx.stroke();
 
         const cars = latest.frame?.cars ?? [];
-        const leaderPhase = ((((latest.frame?.lap_number ?? 1) * 0.13) % 1) + 1) % 1;
+        const leaderPhase =
+          ((((latest.frame?.lap_number ?? 1) * 0.13) % 1) + 1) % 1;
         cars.slice(0, 20).forEach((c) => {
-          const ph = (((leaderPhase - c.gap_to_leader_s / circuit.refLapS) % 1) + 1) % 1;
+          const ph =
+            (((leaderPhase - c.gap_to_leader_s / circuit.refLapS) % 1) + 1) % 1;
           const pt = sampleCircuit(circuit, ph);
           const q = proj(pt);
           ctx.beginPath();
-          ctx.arc(q.x, q.y, c.driver_number === latest.targetDn ? 6 : 4, 0, Math.PI * 2);
+          ctx.arc(
+            q.x,
+            q.y,
+            c.driver_number === latest.targetDn ? 6 : 4,
+            0,
+            Math.PI * 2,
+          );
           ctx.fillStyle = getTeamColor(c.team_name);
           ctx.fill();
         });
@@ -379,8 +390,13 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
         }
 
         const scene = new THREE.Scene();
-        scene.background = new THREE.Color(latest.isLight ? "#f0f1ec" : "#050507");
-        scene.fog = new THREE.FogExp2(latest.isLight ? "#f0f1ec" : "#050507", 0.012);
+        scene.background = new THREE.Color(
+          latest.isLight ? "#f0f1ec" : "#050507",
+        );
+        scene.fog = new THREE.FogExp2(
+          latest.isLight ? "#f0f1ec" : "#050507",
+          0.012,
+        );
 
         const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.2, 180);
 
@@ -395,7 +411,9 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
         scene.add(rimLight);
 
         // Subtle animated radar pulse ring sweeping across the telemetry datum plane
-        const pulseRingGeo = new THREE.RingGeometry(0.96, 1.0, 96).rotateX(-Math.PI / 2);
+        const pulseRingGeo = new THREE.RingGeometry(0.96, 1.0, 96).rotateX(
+          -Math.PI / 2,
+        );
         const pulseRingMat = new THREE.MeshBasicMaterial({
           color: latest.isLight ? "#d93d00" : "#ff4d00",
           transparent: true,
@@ -407,7 +425,9 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
         scene.add(pulseRing);
 
         // Soft radial under-track telemetry spotlight floor
-        const glowFloorGeo = new THREE.CircleGeometry(18.5, 72).rotateX(-Math.PI / 2);
+        const glowFloorGeo = new THREE.CircleGeometry(18.5, 72).rotateX(
+          -Math.PI / 2,
+        );
         const glowFloorMat = new THREE.MeshBasicMaterial({
           color: latest.isLight ? "#e2e4dc" : "#0b111c",
           transparent: true,
@@ -433,7 +453,9 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
             const pts: InstanceType<typeof THREE.Vector3>[] = [];
             for (let i = 0; i <= 96; i += 1) {
               const th = (i / 96) * Math.PI * 2;
-              pts.push(new THREE.Vector3(Math.cos(th) * rad, 0.01, Math.sin(th) * rad));
+              pts.push(
+                new THREE.Vector3(Math.cos(th) * rad, 0.01, Math.sin(th) * rad),
+              );
             }
             const geo = new THREE.BufferGeometry().setFromPoints(pts);
             const mat = new THREE.LineBasicMaterial({
@@ -449,7 +471,11 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
             const ang = (k * Math.PI) / 4;
             const len = 23.0;
             const geo = new THREE.BufferGeometry().setFromPoints([
-              new THREE.Vector3(-Math.cos(ang) * len, 0.01, -Math.sin(ang) * len),
+              new THREE.Vector3(
+                -Math.cos(ang) * len,
+                0.01,
+                -Math.sin(ang) * len,
+              ),
               new THREE.Vector3(Math.cos(ang) * len, 0.01, Math.sin(ang) * len),
             ]);
             const mat = new THREE.LineBasicMaterial({
@@ -558,7 +584,10 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
             }
           }
           const skirtGeo = new THREE.BufferGeometry();
-          skirtGeo.setAttribute("position", new THREE.BufferAttribute(skirtPos, 3));
+          skirtGeo.setAttribute(
+            "position",
+            new THREE.BufferAttribute(skirtPos, 3),
+          );
           skirtGeo.setIndex(skirtIdx);
           skirtGeo.computeVertexNormals();
           const skirtMat = new THREE.MeshBasicMaterial({
@@ -593,7 +622,9 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
           trackGroup.add(makeRibbonMesh(pts, 0.54, 0.0, deckMat));
 
           // Subtle centerline racing line
-          const centerPts = pts.map((p) => new THREE.Vector3(p.x, p.y + 0.015, p.z));
+          const centerPts = pts.map(
+            (p) => new THREE.Vector3(p.x, p.y + 0.015, p.z),
+          );
           centerPts.push(centerPts[0].clone());
           const centerGeo = new THREE.BufferGeometry().setFromPoints(centerPts);
           const centerMat = new THREE.LineBasicMaterial({
@@ -616,13 +647,22 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
               const iNext = (i + 1) % n;
               const frac = i / n;
               if (mode === "telemetry" && minis.length > 0) {
-                const ms = minis[Math.min(minis.length - 1, Math.floor(frac * minis.length))];
+                const ms =
+                  minis[
+                    Math.min(minis.length - 1, Math.floor(frac * minis.length))
+                  ];
                 tmpCol.set(
-                  ms.winner === "A" ? "#10b981" : ms.winner === "B" ? "#f43f5e" : "#64748b",
+                  ms.winner === "A"
+                    ? "#10b981"
+                    : ms.winner === "B"
+                      ? "#f43f5e"
+                      : "#64748b",
                 );
               } else if (mode === "qualifying") {
                 const inPocket = frac >= 0.18 && frac <= 0.32;
-                tmpCol.set(inPocket ? "#10b981" : light ? "#475569" : "#38bdf8");
+                tmpCol.set(
+                  inPocket ? "#10b981" : light ? "#475569" : "#38bdf8",
+                );
               } else {
                 // FIA Sector coloring: S1 Crimson, S2 Telemetry Blue, S3 Violet
                 if (frac < s1End) tmpCol.set("#f43f5e");
@@ -635,13 +675,23 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
                 const rz = p.tx;
                 const rl = Math.hypot(rx, rz) || 1;
                 const offset = 0.56 * side;
-                verts.push(p.x + (rx / rl) * offset, p.y + 0.025, p.z + (rz / rl) * offset);
+                verts.push(
+                  p.x + (rx / rl) * offset,
+                  p.y + 0.025,
+                  p.z + (rz / rl) * offset,
+                );
                 colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
               }
             }
             const geo = new THREE.BufferGeometry();
-            geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
-            geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+            geo.setAttribute(
+              "position",
+              new THREE.Float32BufferAttribute(verts, 3),
+            );
+            geo.setAttribute(
+              "color",
+              new THREE.Float32BufferAttribute(colors, 3),
+            );
             const mat = new THREE.LineBasicMaterial({
               vertexColors: true,
               transparent: true,
@@ -724,7 +774,10 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
 
           const trailPositions = new Float32Array(TRAIL_SEGS * 3);
           const trailGeo = new THREE.BufferGeometry();
-          trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
+          trailGeo.setAttribute(
+            "position",
+            new THREE.BufferAttribute(trailPositions, 3),
+          );
           const trailMat = new THREE.LineBasicMaterial({
             color: "#ff8000",
             transparent: true,
@@ -734,7 +787,14 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
           trailLine.visible = false;
           scene.add(trailLine);
 
-          carPool.push({ group, bodyMat, haloMat, trailLine, trailPositions, trailMat });
+          carPool.push({
+            group,
+            bodyMat,
+            haloMat,
+            trailLine,
+            trailPositions,
+            trailMat,
+          });
         }
 
         // Projected Pit-Rejoin Ghost Beacon + Uncertainty Arc
@@ -806,7 +866,8 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
         let simPhaseClock = 0;
 
         const scheduleNextFrame = () => {
-          if (disposed || rafId !== 0 || !stageVisible || document.hidden) return;
+          if (disposed || rafId !== 0 || !stageVisible || document.hidden)
+            return;
           rafId = requestAnimationFrame(renderFrame);
         };
 
@@ -823,8 +884,13 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
 
           const desiredKey = `${latest.slug}|${latest.overlayMode}|${latest.isLight}|${latest.gpsSpline?.length ?? 0}|${latest.miniSectors.length}`;
           if (desiredKey !== builtKey) {
-            scene.background = new THREE.Color(latest.isLight ? "#f0f1ec" : "#050507");
-            scene.fog = new THREE.FogExp2(latest.isLight ? "#f0f1ec" : "#050507", 0.012);
+            scene.background = new THREE.Color(
+              latest.isLight ? "#f0f1ec" : "#050507",
+            );
+            scene.fog = new THREE.FogExp2(
+              latest.isLight ? "#f0f1ec" : "#050507",
+              0.012,
+            );
             glowFloorMat.color.set(latest.isLight ? "#e2e4dc" : "#0b111c");
             pulseRingMat.color.set(latest.isLight ? "#d93d00" : "#ff4d00");
             buildGrid(latest.isLight);
@@ -835,7 +901,8 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
           const pulsePhase = (now * 0.000155) % 1;
           const pulseRadius = 3.5 + pulsePhase * 19.5;
           pulseRing.scale.set(pulseRadius, 1, pulseRadius);
-          pulseRingMat.opacity = (1 - pulsePhase) * (latest.isLight ? 0.14 : 0.22);
+          pulseRingMat.opacity =
+            (1 - pulsePhase) * (latest.isLight ? 0.14 : 0.22);
 
           const screenLabels: {
             x: number;
@@ -847,7 +914,9 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
 
           const cars = latest.frame?.cars ?? [];
           const leaderBase =
-            ((((latest.frame?.lap_number ?? 1) * 0.13 + simPhaseClock) % 1) + 1) % 1;
+            ((((latest.frame?.lap_number ?? 1) * 0.13 + simPhaseClock) % 1) +
+              1) %
+            1;
           let hasTarget = false;
           let targetPhase = leaderBase;
 
@@ -855,7 +924,10 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
           const hh = hudCanvas.clientHeight;
 
           // Position cars (Race mode) or Rival traffic bubbles (Qualifying mode)
-          if (latest.overlayMode === "qualifying" && latest.rivalBubbles.length > 0) {
+          if (
+            latest.overlayMode === "qualifying" &&
+            latest.rivalBubbles.length > 0
+          ) {
             ghostGroup.visible = false;
             const bubbles = latest.rivalBubbles.slice(0, 20);
             for (let i = 0; i < 20; i += 1) {
@@ -869,7 +941,11 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
               const ph = (((b.phase_norm + simPhaseClock * 0.6) % 1) + 1) % 1;
               const pt = sampleCircuit(builtCircuit, ph);
               const modeHex =
-                b.mode === "PUSH" ? "#f43f5e" : b.mode === "OUT_LAP" ? "#f59e0b" : "#2dd4bf";
+                b.mode === "PUSH"
+                  ? "#f43f5e"
+                  : b.mode === "OUT_LAP"
+                    ? "#f59e0b"
+                    : "#2dd4bf";
               rig.bodyMat.color.set(modeHex);
               rig.bodyMat.emissive.set(modeHex);
               rig.haloMat.color.set(modeHex);
@@ -911,7 +987,11 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
                 rig.trailLine.visible = false;
                 continue;
               }
-              const ph = (((leaderBase - car.gap_to_leader_s / builtCircuit.refLapS) % 1) + 1) % 1;
+              const ph =
+                (((leaderBase - car.gap_to_leader_s / builtCircuit.refLapS) %
+                  1) +
+                  1) %
+                1;
               const pt = sampleCircuit(builtCircuit, ph);
               const isTarget = car.driver_number === latest.targetDn;
               const teamHex = getTeamColor(car.team_name);
@@ -930,7 +1010,10 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
               rig.group.visible = true;
 
               for (let s = 0; s < TRAIL_SEGS; s += 1) {
-                const tp = sampleCircuit(builtCircuit, ph - s * (isTarget ? 0.006 : 0.0038));
+                const tp = sampleCircuit(
+                  builtCircuit,
+                  ph - s * (isTarget ? 0.006 : 0.0038),
+                );
                 rig.trailPositions[s * 3] = tp.x;
                 rig.trailPositions[s * 3 + 1] = tp.y + 0.07;
                 rig.trailPositions[s * 3 + 2] = tp.z;
@@ -959,9 +1042,14 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
             }
 
             // Projected Pit-Rejoin Ghost (active in Race mode when a pit lap is projected)
-            if (hasTarget && latest.overlayMode === "race" && latest.pitLap !== null) {
+            if (
+              hasTarget &&
+              latest.overlayMode === "race" &&
+              latest.pitLap !== null
+            ) {
               const pitPenS = builtCircuit.pitLossS + latest.delayS;
-              const ghostPh = (((targetPhase - pitPenS / builtCircuit.refLapS) % 1) + 1) % 1;
+              const ghostPh =
+                (((targetPhase - pitPenS / builtCircuit.refLapS) % 1) + 1) % 1;
               const gp = sampleCircuit(builtCircuit, ghostPh);
               ghostGroup.position.set(gp.x, gp.y + 0.06, gp.z);
               ghostGroup.rotation.y = Math.atan2(gp.tx, gp.tz);
@@ -986,7 +1074,10 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
           }
 
           // 20Hz Telemetry Scrub Laser Beacon
-          if (latest.overlayMode === "telemetry" && latest.cursorNorm !== null) {
+          if (
+            latest.overlayMode === "telemetry" &&
+            latest.cursorNorm !== null
+          ) {
             const cp = sampleCircuit(builtCircuit, latest.cursorNorm);
             cursorPillar.position.set(cp.x, cp.y + 1.1, cp.z);
             cursorPillar.visible = true;
@@ -1017,7 +1108,11 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
             const dist = 34.5 / zoomLevel;
             const cy = Math.max(5.5, Math.sin(pitchAngle) * dist);
             const horiz = Math.cos(pitchAngle) * dist;
-            desiredCamPos.set(Math.sin(yawOffset) * horiz, cy, Math.cos(yawOffset) * horiz);
+            desiredCamPos.set(
+              Math.sin(yawOffset) * horiz,
+              cy,
+              Math.cos(yawOffset) * horiz,
+            );
             desiredLookTarget.set(0, 0.5, 0);
           }
 
@@ -1064,7 +1159,13 @@ export function TrackWebGPUStage(props: TrackWebGPUStageProps) {
             hCtx.textBaseline = "middle";
 
             for (const lbl of screenLabels) {
-              if (lbl.x < 30 || lbl.x > hw - 30 || lbl.y < 36 || lbl.y > hh - 32) continue;
+              if (
+                lbl.x < 30 ||
+                lbl.x > hw - 30 ||
+                lbl.y < 36 ||
+                lbl.y > hh - 32
+              )
+                continue;
               const tw = hCtx.measureText(lbl.text).width + 18;
               const th = 20;
               const rx = lbl.x - tw * 0.5;

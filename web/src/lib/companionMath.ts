@@ -32,7 +32,9 @@ export function fitSignalRegression(
     .filter((p) => (opts.excludeAnomalies ? !p.isAnomaly : true))
     .map((p) => {
       // Normalize to end-of-race fuel load by adding burned fuel penalty on earlier laps
-      const fuelAdj = opts.applyFuelCorrection ? -(maxLap - p.lap) * opts.fuelRateSPerLap : 0.0;
+      const fuelAdj = opts.applyFuelCorrection
+        ? -(maxLap - p.lap) * opts.fuelRateSPerLap
+        : 0.0;
       return { lap: p.lap, y: p.rawLapS + fuelAdj };
     });
 
@@ -52,7 +54,9 @@ export function fitSignalRegression(
   const absDevs = sortedY.map((v) => Math.abs(v - med)).sort((a, b) => a - b);
   const mad = Math.max(absDevs[Math.floor(absDevs.length / 2)] * 1.4826, 0.15);
 
-  const kept = transformed.filter((p) => Math.abs(p.y - med) / mad <= opts.zThreshold);
+  const kept = transformed.filter(
+    (p) => Math.abs(p.y - med) / mad <= opts.zThreshold,
+  );
   const active = kept.length >= 3 ? kept : transformed;
 
   const n = active.length;
@@ -190,7 +194,10 @@ export function simulateOnlineAciReplay(
   let sumWinkler = 0;
 
   for (const pt of scored) {
-    const baseScale = Math.max((pt.aci_hi80_s - pt.aci_lo80_s) / (2 * 1.2816), 0.18);
+    const baseScale = Math.max(
+      (pt.aci_hi80_s - pt.aci_lo80_s) / (2 * 1.2816),
+      0.18,
+    );
     const hw = q * baseScale;
     const lo = pt.hybrid_pred_s - hw;
     const hi = pt.hybrid_pred_s + hw;
@@ -250,7 +257,8 @@ export function computeTyreCliffSurvival(opts: {
   maxLaps?: number;
 }): SurvivalCurveSummary {
   const maxLaps = opts.maxLaps ?? 36;
-  const baseAge = opts.compound === "SOFT" ? 13 : opts.compound === "MEDIUM" ? 21 : 30;
+  const baseAge =
+    opts.compound === "SOFT" ? 13 : opts.compound === "MEDIUM" ? 21 : 30;
   const tempShift = (opts.trackTempC - 32) * 0.16;
   const slopeShift = (opts.degSlopeSPerLap - 0.07) * 52;
   const effCenter = Math.max(6, baseAge - tempShift - slopeShift);
@@ -307,8 +315,12 @@ export function solveInteractiveNash2x2(opts: {
 
   // [row=P1, col=P2]: 0 = Box Early (Undercut/Cover), 1 = Stay Out (Overcut)
   // (Box, Box): double pit, P1 keeps lead unless heavy traffic
-  const u1_00 = Number((23.8 - opts.trafficCostS * 1.4 - pitPenaltyScale).toFixed(2));
-  const u2_00 = Number((17.8 - opts.trafficCostS * 0.9 - pitPenaltyScale).toFixed(2));
+  const u1_00 = Number(
+    (23.8 - opts.trafficCostS * 1.4 - pitPenaltyScale).toFixed(2),
+  );
+  const u2_00 = Number(
+    (17.8 - opts.trafficCostS * 0.9 - pitPenaltyScale).toFixed(2),
+  );
 
   // (Box, Stay): P1 boxes first, P2 stays out in clean air; P1 loses if traffic > undercutGain
   const u1_01 = Number((23.0 + undercutNet * 1.1 - pitPenaltyScale).toFixed(2));
@@ -316,7 +328,9 @@ export function solveInteractiveNash2x2(opts: {
 
   // (Stay, Box): P2 undercuts P1! Huge swing to P2 when undercutNet > 0.6s
   const u1_10 = Number((22.2 - undercutNet * 2.2).toFixed(2));
-  const u2_10 = Number((19.0 + undercutNet * 2.1 - pitPenaltyScale * 0.6).toFixed(2));
+  const u2_10 = Number(
+    (19.0 + undercutNet * 2.1 - pitPenaltyScale * 0.6).toFixed(2),
+  );
 
   // (Stay, Stay): both extend, higher SC chance, P1 retains track position
   const u1_11 = Number((24.2 - opts.undercutGainS * 0.35).toFixed(2));
@@ -353,8 +367,14 @@ export function solveInteractiveNash2x2(opts: {
     // Mixed equilibrium indifference equations
     const denQ = p1[0][0] - p1[0][1] - p1[1][0] + p1[1][1];
     const denP = p2[0][0] - p2[1][0] - p2[0][1] + p2[1][1];
-    nashP2 = Math.abs(denQ) > 1e-6 ? Math.max(0, Math.min(1, (p1[1][1] - p1[0][1]) / denQ)) : 0.5;
-    nashP1 = Math.abs(denP) > 1e-6 ? Math.max(0, Math.min(1, (p2[1][1] - p2[1][0]) / denP)) : 0.5;
+    nashP2 =
+      Math.abs(denQ) > 1e-6
+        ? Math.max(0, Math.min(1, (p1[1][1] - p1[0][1]) / denQ))
+        : 0.5;
+    nashP1 =
+      Math.abs(denP) > 1e-6
+        ? Math.max(0, Math.min(1, (p2[1][1] - p2[1][0]) / denP))
+        : 0.5;
   }
 
   // Stackelberg leader-follower: P1 picks action assuming P2 observes and plays best response
@@ -401,7 +421,9 @@ export function evaluateTrafficGapWindow(
       bestNetDeltaS: null,
     };
   }
-  const best = qualifying.reduce((acc, cur) => (cur.net_delta_s < acc.net_delta_s ? cur : acc));
+  const best = qualifying.reduce((acc, cur) =>
+    cur.net_delta_s < acc.net_delta_s ? cur : acc,
+  );
   return {
     cleanSlotCount: qualifying.length,
     totalSlots: slots.length,

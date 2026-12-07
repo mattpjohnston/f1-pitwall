@@ -1,4 +1,8 @@
-import type { LapTimelineCarFrame, LapTimelineFrame, LiveStatusResponse } from "../types";
+import type {
+  LapTimelineCarFrame,
+  LapTimelineFrame,
+  LiveStatusResponse,
+} from "../types";
 import { isLiveServerPresent } from "./raceBundles";
 
 interface RawServerCarSnapshot {
@@ -28,7 +32,9 @@ interface RawServerRaceSnapshot {
   cars: RawServerCarSnapshot[];
 }
 
-export function adaptServerSnapshotToFrame(snap: RawServerRaceSnapshot): LapTimelineFrame {
+export function adaptServerSnapshotToFrame(
+  snap: RawServerRaceSnapshot,
+): LapTimelineFrame {
   const cars: LapTimelineCarFrame[] = (snap.cars ?? []).map((c) => ({
     driver_number: c.driver_number,
     driver_code: c.driver_code,
@@ -68,7 +74,11 @@ export function connectLiveOpenF1Stream(
     onStatus?: (status: LiveStatusResponse) => void;
   },
 ): () => void {
-  if (typeof window === "undefined" || !isLiveServerPresent() || status?.state !== "live_active") {
+  if (
+    typeof window === "undefined" ||
+    !isLiveServerPresent() ||
+    status?.state !== "live_active"
+  ) {
     return () => {};
   }
 
@@ -93,7 +103,10 @@ export function connectLiveOpenF1Stream(
   };
 
   return () => {
-    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+    if (
+      ws.readyState === WebSocket.OPEN ||
+      ws.readyState === WebSocket.CONNECTING
+    ) {
       ws.close(1000);
     }
   };

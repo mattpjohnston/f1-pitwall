@@ -1,5 +1,5 @@
 import * as stylex from "@stylexjs/stylex";
-import { For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { compoundColor } from "../lib/format";
 import { tokens } from "../styles/tokens.stylex";
 import type { PracticeIntelligenceBundle, ViewMode } from "../types";
@@ -139,10 +139,49 @@ function fmtLap(sec: number): string {
 }
 
 export function PracticeDesk(props: PracticeDeskProps) {
+  const [driverA, setDriverA] = createSignal<number | null>(null);
+  const [driverB, setDriverB] = createSignal<number | null>(null);
+
+  const crossoverInfo = createMemo(() => {
+    const sums = props.bundle?.compound_summary ?? [];
+    const med = sums.find((x) => x.compound === "MEDIUM");
+    const hard = sums.find((x) => x.compound === "HARD");
+    if (!med || !hard) return null;
+    const paceGap = hard.median_long_run_pace_s - med.median_long_run_pace_s;
+    const wearDiff = med.median_deg_s_per_lap - hard.median_deg_s_per_lap;
+    const lapCross =
+      wearDiff > 0.005
+        ? Math.max(4, Math.min(45, Math.round(paceGap / wearDiff)))
+        : null;
+    return {
+      paceGap: Number(paceGap.toFixed(3)),
+      wearDiff: Number(wearDiff.toFixed(3)),
+      lapCross,
+    };
+  });
+
+  const cmpA = createMemo(() => {
+    const list = props.bundle?.standings ?? [];
+    return list.find((d) => d.driver_number === driverA()) ?? list[0] ?? null;
+  });
+  const cmpB = createMemo(() => {
+    const list = props.bundle?.standings ?? [];
+    return (
+      list.find((d) => d.driver_number === driverB()) ??
+      list[1] ??
+      list[0] ??
+      null
+    );
+  });
+
   return (
     <Show
       when={props.bundle}
-      fallback={<div {...stylex.attrs(s.meta)}>Loading Free Practice session data...</div>}
+      fallback={
+        <div {...stylex.attrs(s.meta)}>
+          Loading Free Practice session data...
+        </div>
+      }
     >
       {(b) => (
         <section
@@ -152,11 +191,14 @@ export function PracticeDesk(props: PracticeDeskProps) {
         >
           <div {...stylex.attrs(s.head)}>
             <div>
-              <h2 {...stylex.attrs(s.title)}>{b().session_name} long-run pace and tyre wear</h2>
+              <h2 {...stylex.attrs(s.title)}>
+                {b().session_name} long-run pace and tyre wear
+              </h2>
               <p {...stylex.attrs(s.sub)}>
-                Teams run high-fuel race simulations during {b().session_name} to estimate Sunday
-                degradation. Pitwall filters green stints of 5 or more laps, adjusts for 0.06 s/lap
-                fuel burn, and ranks race pace by compound.
+                Teams run high-fuel race simulations during {b().session_name}{" "}
+                to estimate Sunday degradation. Pitwall filters green stints of
+                5 or more laps, adjusts for 0.06 s/lap fuel burn, and ranks race
+                pace by compound.
               </p>
             </div>
             <Show when={props.viewMode === "broadcast"}>
@@ -184,7 +226,9 @@ export function PracticeDesk(props: PracticeDeskProps) {
                       {cs.n_long_stints} long stints
                     </span>
                   </div>
-                  <div {...stylex.attrs(s.bigVal)}>{fmtLap(cs.median_long_run_pace_s)}</div>
+                  <div {...stylex.attrs(s.bigVal)}>
+                    {fmtLap(cs.median_long_run_pace_s)}
+                  </div>
                   <div {...stylex.attrs(s.meta)}>
                     Median wear {cs.median_deg_s_per_lap >= 0 ? "+" : ""}
                     {cs.median_deg_s_per_lap.toFixed(3)} s/lap
@@ -192,7 +236,103 @@ export function PracticeDesk(props: PracticeDeskProps) {
                 </div>
               )}
             </For>
+            <Show when={crossoverInfo()}>
+              {(cx) => (
+                <div {...stylex.attrs(s.compCard)}>
+                  <div {...stylex.attrs(s.compHeader)}>
+                    <span>MEDIUM vs HARD CROSSOVER</span>
+                  </div>
+                  <div {...stylex.attrs(s.bigVal)}>
+                    {cx().lapCross !== null
+                      ? `Lap ${cx().lapCross}`
+                      : "Medium stays faster"}
+                  </div>
+                  <div {...stylex.attrs(s.meta)}>
+                    Initial offset {cx().paceGap >= 0 ? "+" : ""}
+                    {cx().paceGap.toFixed(3)}s · Wear delta{" "}
+                    {cx().wearDiff >= 0 ? "+" : ""}
+                    {cx().wearDiff.toFixed(3)} s/L
+                  </div>
+                </div>
+              )}
+            </Show>
           </div>
+
+          <Show when={cmpA() && cmpB()}>
+            <div {...stylex.attrs(s.compCard)}>
+              <div
+                style={{
+                  display: "flex",
+                  "flex-wrap": "wrap",
+                  "justify-content": "space-between",
+                  "align-items": "center",
+                  gap: "10px",
+                }}
+              >
+                <strong style={{ "font-size": "13.5px" }}>
+                  Sector & speed-trap comparison
+                </strong>
+                <div
+                  style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}
+                >
+                  <select
+                    aria-label="Practice driver A"
+                    value={String(cmpA()!.driver_number)}
+                    onChange={(e) => setDriverA(Number(e.currentTarget.value))}
+                    style={{
+                      padding: "4px 8px",
+                      "border-radius": "6px",
+                      background: "#050507",
+                      color: "#f5f6f8",
+                      border: "1px solid #2d3242",
+                    }}
+                  >
+                    <For each={b().standings}>
+                      {(r) => (
+                        <option value={r.driver_number}>{r.driver_code}</option>
+                      )}
+                    </For>
+                  </select>
+                  <select
+                    aria-label="Practice driver B"
+                    value={String(cmpB()!.driver_number)}
+                    onChange={(e) => setDriverB(Number(e.currentTarget.value))}
+                    style={{
+                      padding: "4px 8px",
+                      "border-radius": "6px",
+                      background: "#050507",
+                      color: "#f5f6f8",
+                      border: "1px solid #2d3242",
+                    }}
+                  >
+                    <For each={b().standings}>
+                      {(r) => (
+                        <option value={r.driver_number}>{r.driver_code}</option>
+                      )}
+                    </For>
+                  </select>
+                </div>
+              </div>
+              <div {...stylex.attrs(s.meta)}>
+                {cmpA()!.driver_code} vs {cmpB()!.driver_code}: S1{" "}
+                {cmpA()!.best_s1_s && cmpB()!.best_s1_s
+                  ? `${(cmpA()!.best_s1_s! - cmpB()!.best_s1_s!).toFixed(3)}s`
+                  : "—"}{" "}
+                · S2{" "}
+                {cmpA()!.best_s2_s && cmpB()!.best_s2_s
+                  ? `${(cmpA()!.best_s2_s! - cmpB()!.best_s2_s!).toFixed(3)}s`
+                  : "—"}{" "}
+                · S3{" "}
+                {cmpA()!.best_s3_s && cmpB()!.best_s3_s
+                  ? `${(cmpA()!.best_s3_s! - cmpB()!.best_s3_s!).toFixed(3)}s`
+                  : "—"}{" "}
+                · Speed trap{" "}
+                {cmpA()!.top_speed_kph && cmpB()!.top_speed_kph
+                  ? `${cmpA()!.top_speed_kph!.toFixed(0)} vs ${cmpB()!.top_speed_kph!.toFixed(0)} kph`
+                  : "—"}
+              </div>
+            </div>
+          </Show>
 
           <div
             {...stylex.attrs(s.tableWrap)}
@@ -216,20 +356,28 @@ export function PracticeDesk(props: PracticeDeskProps) {
               </thead>
               <tbody>
                 <For
-                  each={props.viewMode === "engineer" ? b().long_runs : b().long_runs.slice(0, 6)}
+                  each={
+                    props.viewMode === "engineer"
+                      ? b().long_runs
+                      : b().long_runs.slice(0, 6)
+                  }
                 >
                   {(row, idx) => (
                     <tr>
                       <td {...stylex.attrs(s.td)}>P{idx() + 1}</td>
                       <td {...stylex.attrs(s.td)}>
                         <strong>{row.driver_code}</strong>{" "}
-                        <span style={{ color: "#9298a6" }}>{row.team_name}</span>
+                        <span style={{ color: "#9298a6" }}>
+                          {row.team_name}
+                        </span>
                       </td>
                       <td {...stylex.attrs(s.td)}>{row.compound}</td>
                       <td {...stylex.attrs(s.td)}>{row.stint_laps}</td>
                       <td {...stylex.attrs(s.td)}>{fmtLap(row.mean_lap_s)}</td>
                       <Show when={props.viewMode === "engineer"}>
-                        <td {...stylex.attrs(s.td)}>{fmtLap(row.fuel_adj_pace_s)}</td>
+                        <td {...stylex.attrs(s.td)}>
+                          {fmtLap(row.fuel_adj_pace_s)}
+                        </td>
                         <td {...stylex.attrs(s.td)}>
                           {row.deg_slope_s_per_lap >= 0 ? "+" : ""}
                           {row.deg_slope_s_per_lap.toFixed(3)} s/L

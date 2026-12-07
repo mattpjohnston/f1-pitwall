@@ -186,15 +186,23 @@ export function AppShellNav(props: AppShellNavProps) {
             id="nav-pitwall"
             to="/"
             aria-current={props.activeRoute === "pitwall" ? "page" : undefined}
-            {...stylex.attrs(s.navLink, props.activeRoute === "pitwall" && s.navLinkActive)}
+            {...stylex.attrs(
+              s.navLink,
+              props.activeRoute === "pitwall" && s.navLinkActive,
+            )}
           >
             Live
           </Link>
           <Link
             id="nav-qualifying"
             to="/qualifying"
-            aria-current={props.activeRoute === "qualifying" ? "page" : undefined}
-            {...stylex.attrs(s.navLink, props.activeRoute === "qualifying" && s.navLinkActive)}
+            aria-current={
+              props.activeRoute === "qualifying" ? "page" : undefined
+            }
+            {...stylex.attrs(
+              s.navLink,
+              props.activeRoute === "qualifying" && s.navLinkActive,
+            )}
           >
             Telemetry
           </Link>
@@ -202,15 +210,23 @@ export function AppShellNav(props: AppShellNavProps) {
             id="nav-learn"
             to="/learn"
             aria-current={props.activeRoute === "learn" ? "page" : undefined}
-            {...stylex.attrs(s.navLink, props.activeRoute === "learn" && s.navLinkActive)}
+            {...stylex.attrs(
+              s.navLink,
+              props.activeRoute === "learn" && s.navLinkActive,
+            )}
           >
             Learn
           </Link>
           <Link
             id="nav-benchmarks"
             to="/benchmarks"
-            aria-current={props.activeRoute === "benchmarks" ? "page" : undefined}
-            {...stylex.attrs(s.navLink, props.activeRoute === "benchmarks" && s.navLinkActive)}
+            aria-current={
+              props.activeRoute === "benchmarks" ? "page" : undefined
+            }
+            {...stylex.attrs(
+              s.navLink,
+              props.activeRoute === "benchmarks" && s.navLinkActive,
+            )}
           >
             Models
           </Link>
@@ -227,7 +243,10 @@ export function AppShellNav(props: AppShellNavProps) {
               id="view-broadcast-btn"
               type="button"
               aria-pressed={viewMode() === "broadcast" ? "true" : "false"}
-              {...stylex.attrs(s.viewBtn, viewMode() === "broadcast" && s.viewBtnActive)}
+              {...stylex.attrs(
+                s.viewBtn,
+                viewMode() === "broadcast" && s.viewBtnActive,
+              )}
               onClick={() => setViewMode("broadcast")}
             >
               Broadcast
@@ -236,7 +255,10 @@ export function AppShellNav(props: AppShellNavProps) {
               id="view-engineer-btn"
               type="button"
               aria-pressed={viewMode() === "engineer" ? "true" : "false"}
-              {...stylex.attrs(s.viewBtn, viewMode() === "engineer" && s.viewBtnActive)}
+              {...stylex.attrs(
+                s.viewBtn,
+                viewMode() === "engineer" && s.viewBtnActive,
+              )}
               onClick={() => setViewMode("engineer")}
             >
               Engineer

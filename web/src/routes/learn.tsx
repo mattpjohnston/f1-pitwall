@@ -6,7 +6,12 @@ import {
   FirstPrinciplesCompanion,
   type CompanionTopicId,
 } from "../components/FirstPrinciplesCompanion";
-import { caseBundle, ensurePitWallData, manifest, qualiBundle } from "../lib/pitwallStore";
+import {
+  caseBundle,
+  ensurePitWallData,
+  manifest,
+  qualiBundle,
+} from "../lib/pitwallStore";
 import { isLightTheme } from "../lib/theme";
 import { lightTheme, tokens } from "../styles/tokens.stylex";
 
@@ -66,11 +71,13 @@ function FirstPrinciplesPage() {
       <AppShellNav activeRoute="learn" />
       <main {...stylex.attrs(s.main)}>
         <header {...stylex.attrs(s.hero)}>
-          <h1 {...stylex.attrs(s.title)}>First-principles guide to F1 data science and ML</h1>
+          <h1 {...stylex.attrs(s.title)}>
+            First-principles guide to F1 data science and ML
+          </h1>
           <p {...stylex.attrs(s.lead)}>
-            Each chapter starts with a race-day timing problem, shows why naive regressions fail on
-            telemetry, derives the model equations, and pairs them with a live lab using Grand Prix
-            data.
+            Each chapter starts with a race-day timing problem, shows why naive
+            regressions fail on telemetry, derives the model equations, and
+            pairs them with a live lab using Grand Prix data.
           </p>
         </header>
 

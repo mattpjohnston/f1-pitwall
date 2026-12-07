@@ -28,7 +28,9 @@ export function buildCausalGridAtLap(
   const base = bundle.sim_grid;
   if (!base) return null;
 
-  const causalFrames = bundle.lap_timeline.filter((f) => f.lap_number <= lapNumber);
+  const causalFrames = bundle.lap_timeline.filter(
+    (f) => f.lap_number <= lapNumber,
+  );
   const currentFrame = causalFrames[causalFrames.length - 1];
   if (!currentFrame) {
     return {
@@ -44,7 +46,11 @@ export function buildCausalGridAtLap(
   let lapsSinceNeut = 12;
 
   for (const fr of causalFrames) {
-    if (fr.track_status === "SC" || fr.track_status === "VSC" || fr.track_status === "RED") {
+    if (
+      fr.track_status === "SC" ||
+      fr.track_status === "VSC" ||
+      fr.track_status === "RED"
+    ) {
       lapsSinceNeut = 0;
     } else {
       lapsSinceNeut += 1;
@@ -86,7 +92,8 @@ export function buildCausalGridAtLap(
     const priorComp = (prior?.compound ?? comp).toUpperCase();
     const priorCompOff = base.compound_offset_vs_medium[priorComp] ?? 0;
     const currCompOff = base.compound_offset_vs_medium[comp] ?? 0;
-    let alphaMean = (prior?.alpha_mean ?? refLapS) + (currCompOff - priorCompOff);
+    let alphaMean =
+      (prior?.alpha_mean ?? refLapS) + (currCompOff - priorCompOff);
     if (
       currentFrame.track_status === "GREEN" &&
       car.pred_lap_h1_s !== null &&
@@ -154,7 +161,10 @@ export function buildCausalGridAtLap(
   };
 }
 
-function applyScenarioToGrid(grid: SimInitialGrid, scenario: IncidentScenarioId): SimInitialGrid {
+function applyScenarioToGrid(
+  grid: SimInitialGrid,
+  scenario: IncidentScenarioId,
+): SimInitialGrid {
   if (scenario === "sc_now") {
     return { ...grid, is_neutralized_now: true, laps_since_neutralized: 0 };
   }
@@ -169,7 +179,10 @@ function applyScenarioToGrid(grid: SimInitialGrid, scenario: IncidentScenarioId)
     return {
       ...grid,
       pooled_compound_slope_mean: scaledPool,
-      cars: grid.cars.map((c) => ({ ...c, beta_mean: Math.min(0.32, c.beta_mean * 1.25) })),
+      cars: grid.cars.map((c) => ({
+        ...c,
+        beta_mean: Math.min(0.32, c.beta_mean * 1.25),
+      })),
     };
   }
   return grid;
@@ -219,7 +232,9 @@ export function computeRejoinProjection(
 
   const projectedPosition = carsAhead + 1;
   const gapToCarAheadS = aheadCar ? rejoinGap - aheadCar.gap_to_leader_s : null;
-  const gapToCarBehindS = behindCar ? behindCar.gap_to_leader_s - rejoinGap : null;
+  const gapToCarBehindS = behindCar
+    ? behindCar.gap_to_leader_s - rejoinGap
+    : null;
   const inTraffic = gapToCarAheadS !== null && gapToCarAheadS < 1.8;
 
   let summary = `P${projectedPosition} clear`;

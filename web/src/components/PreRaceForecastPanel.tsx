@@ -2,7 +2,12 @@ import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, Show } from "solid-js";
 import { postPreRaceSimulate } from "../lib/raceBundles";
 import { tokens } from "../styles/tokens.stylex";
-import type { DryCompound, PreRaceSimulationBundle, SCTimingModelBundle, ViewMode } from "../types";
+import type {
+  DryCompound,
+  PreRaceSimulationBundle,
+  SCTimingModelBundle,
+  ViewMode,
+} from "../types";
 import { SafetyCarForecastPanel } from "./SafetyCarForecastPanel";
 
 interface PreRaceForecastPanelProps {
@@ -171,7 +176,9 @@ export function PreRaceForecastPanel(props: PreRaceForecastPanelProps) {
   return (
     <Show
       when={props.bundle}
-      fallback={<div {...stylex.attrs(s.mono)}>Loading pre-race simulation...</div>}
+      fallback={
+        <div {...stylex.attrs(s.mono)}>Loading pre-race simulation...</div>
+      }
     >
       {(b) => (
         <section
@@ -185,9 +192,10 @@ export function PreRaceForecastPanel(props: PreRaceForecastPanelProps) {
                 Pre-race full Grand Prix simulation ({b().total_laps} laps)
               </h2>
               <p {...stylex.attrs(s.sub)}>
-                Simulated from Lights Out to the checkered flag using {b().data_source_label} only,
-                with zero Sunday race data. Runs {b().n_rollouts} coupled 20-car races with
-                self-exciting Safety Cars and two-compound pit windows.
+                Simulated from Lights Out to the checkered flag using{" "}
+                {b().data_source_label} only, with zero Sunday race data. Runs{" "}
+                {b().n_rollouts} coupled 20-car races with self-exciting Safety
+                Cars and two-compound pit windows.
               </p>
             </div>
             <div {...stylex.attrs(s.controls)}>
@@ -205,7 +213,9 @@ export function PreRaceForecastPanel(props: PreRaceForecastPanelProps) {
               <button
                 type="button"
                 {...stylex.attrs(s.pill, rain() === 1 && s.pillOn)}
-                onClick={() => void rerunIfLiveServer(startComp(), rain() === 1 ? 0 : 1)}
+                onClick={() =>
+                  void rerunIfLiveServer(startComp(), rain() === 1 ? 0 : 1)
+                }
               >
                 {rain() === 1 ? "Wet start" : "Dry start"}
               </button>
@@ -217,15 +227,21 @@ export function PreRaceForecastPanel(props: PreRaceForecastPanelProps) {
 
           <Show when={b().pole_strategies.length > 0}>
             <div>
-              <div {...stylex.attrs(s.label)} style={{ "margin-bottom": "10px" }}>
-                Top projected starting strategies for {b().pole_driver_code} (P1)
+              <div
+                {...stylex.attrs(s.label)}
+                style={{ "margin-bottom": "10px" }}
+              >
+                Top projected starting strategies for {b().pole_driver_code}{" "}
+                (P1)
               </div>
               <div {...stylex.attrs(s.stratGrid)}>
                 <For each={b().pole_strategies.slice(0, 3)}>
                   {(st, idx) => (
                     <div {...stylex.attrs(s.stratCard)}>
                       <span {...stylex.attrs(s.label)}>Option {idx() + 1}</span>
-                      <span {...stylex.attrs(s.stratTitle)}>{st.plan_label}</span>
+                      <span {...stylex.attrs(s.stratTitle)}>
+                        {st.plan_label}
+                      </span>
                       <span {...stylex.attrs(s.mono)}>
                         Pit Lap {st.stop1_lap}
                         {st.stop2_lap ? ` and Lap ${st.stop2_lap}` : ""} ·{" "}
@@ -274,26 +290,38 @@ export function PreRaceForecastPanel(props: PreRaceForecastPanelProps) {
                       <td {...stylex.attrs(s.td)}>P{idx() + 1}</td>
                       <td {...stylex.attrs(s.td)}>
                         <strong>{row.driver_code}</strong>{" "}
-                        <span style={{ color: "#9298a6" }}>{row.team_name}</span>
+                        <span style={{ color: "#9298a6" }}>
+                          {row.team_name}
+                        </span>
                       </td>
                       <td {...stylex.attrs(s.td)}>P{row.grid_position}</td>
                       <td {...stylex.attrs(s.td)}>
                         <span {...stylex.attrs(s.barTrack)}>
                           <span
                             {...stylex.attrs(s.barFill)}
-                            style={{ width: `${Math.min(100, row.prob_win * 180).toFixed(0)}%` }}
+                            style={{
+                              width: `${Math.min(100, row.prob_win * 180).toFixed(0)}%`,
+                            }}
                           />
                         </span>
                         {(row.prob_win * 100).toFixed(1)}%
                       </td>
-                      <td {...stylex.attrs(s.td)}>{(row.prob_podium * 100).toFixed(1)}%</td>
-                      <td {...stylex.attrs(s.td)}>{(row.prob_points * 100).toFixed(0)}%</td>
+                      <td {...stylex.attrs(s.td)}>
+                        {(row.prob_podium * 100).toFixed(1)}%
+                      </td>
+                      <td {...stylex.attrs(s.td)}>
+                        {(row.prob_points * 100).toFixed(0)}%
+                      </td>
                       <Show when={props.viewMode === "engineer"}>
-                        <td {...stylex.attrs(s.td)}>P{row.expected_finish_pos.toFixed(1)}</td>
+                        <td {...stylex.attrs(s.td)}>
+                          P{row.expected_finish_pos.toFixed(1)}
+                        </td>
                         <td {...stylex.attrs(s.td)}>
                           P{row.p10_finish_pos} to P{row.p90_finish_pos}
                         </td>
-                        <td {...stylex.attrs(s.td)}>+{row.fp2_wear_slope_s.toFixed(3)} s/L</td>
+                        <td {...stylex.attrs(s.td)}>
+                          +{row.fp2_wear_slope_s.toFixed(3)} s/L
+                        </td>
                       </Show>
                     </tr>
                   )}

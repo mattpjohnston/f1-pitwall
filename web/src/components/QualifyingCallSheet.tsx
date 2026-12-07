@@ -73,7 +73,10 @@ export function QualifyingCallSheet(props: QualifyingCallSheetProps) {
     const corners = props.bundle?.telemetry_comparison?.corners ?? [];
     return corners
       .slice()
-      .sort((a, b) => Math.abs(b.corner_time_delta_s) - Math.abs(a.corner_time_delta_s))
+      .sort(
+        (a, b) =>
+          Math.abs(b.corner_time_delta_s) - Math.abs(a.corner_time_delta_s),
+      )
       .slice(0, 3);
   });
 
@@ -86,27 +89,49 @@ export function QualifyingCallSheet(props: QualifyingCallSheetProps) {
           aria-label="Qualifying call sheet"
         >
           <div {...stylex.attrs(s.block)}>
-            <span {...stylex.attrs(s.label)}>Q3 garage release call</span>
+            <span {...stylex.attrs(s.label)}>
+              Q3 garage release & latest safe exit
+            </span>
             <span {...stylex.attrs(s.value, s.accentVal)}>
-              Release at +{b().release_window.optimal_release_offset_s}s
+              Release at +{b().release_window.optimal_release_offset_s}s ·
+              Latest{" "}
+              {Math.max(
+                12,
+                Math.round(b().release_window.reference_lap_s + 22),
+              )}
+              s before chequered
             </span>
             <span {...stylex.attrs(s.note)}>
-              Clean-air score {b().release_window.optimal_clean_air_score.toFixed(0)}/100 across{" "}
-              {b().release_window.rival_bubbles.length} rivals on track, for{" "}
+              Clean-air score{" "}
+              {b().release_window.optimal_clean_air_score.toFixed(0)}/100 · S3
+              traffic window{" "}
+              {
+                b().release_window.rival_bubbles.filter(
+                  (r) => r.phase_norm >= 0.72,
+                ).length
+              }{" "}
+              cars in final sector, for{" "}
               {b().release_window.optimal_net_delta_s >= 0 ? "+" : ""}
               {b().release_window.optimal_net_delta_s.toFixed(3)}s net gain.
             </span>
           </div>
 
           <div {...stylex.attrs(s.block)}>
-            <span {...stylex.attrs(s.label)}>Track evolution and cut-offs</span>
+            <span {...stylex.attrs(s.label)}>
+              Track evolution and cut-off targets
+            </span>
             <span {...stylex.attrs(s.value)}>
-              {b().track_evolution.slope_s_per_min >= 0 ? "+" : ""}
-              {b().track_evolution.slope_s_per_min.toFixed(4)} s/min
+              Target{" "}
+              {(
+                b().cutoffs.q2_cutoff_p10_s +
+                b().cutoffs.predicted_final_q3_evolution_s
+              ).toFixed(3)}
+              s ({b().track_evolution.slope_s_per_min >= 0 ? "+" : ""}
+              {b().track_evolution.slope_s_per_min.toFixed(4)} s/min)
             </span>
             <span {...stylex.attrs(s.note)}>
-              Q2 P10 cut-off {b().cutoffs.q2_cutoff_p10_s.toFixed(3)}s, pole{" "}
-              {b().cutoffs.pole_lap_s.toFixed(3)}s. Q3 holdout RMSE{" "}
+              Raw P10 cut-off {b().cutoffs.q2_cutoff_p10_s.toFixed(3)}s, pole{" "}
+              {b().cutoffs.pole_lap_s.toFixed(3)}s. Holdout lap RMSE{" "}
               {b().track_evolution.holdout_q3_rmse_s.toFixed(3)}s.
             </span>
           </div>
@@ -114,7 +139,8 @@ export function QualifyingCallSheet(props: QualifyingCallSheetProps) {
           <div {...stylex.attrs(s.block)}>
             <span {...stylex.attrs(s.label)}>Largest corner time swings</span>
             <span {...stylex.attrs(s.note)}>
-              Select a corner to move the 3D position marker and 20Hz trace cursor.
+              Select a corner to move the 3D position marker and 20Hz trace
+              cursor.
             </span>
             <div {...stylex.attrs(s.chipRow)}>
               <For each={topCorners()}>
@@ -124,7 +150,8 @@ export function QualifyingCallSheet(props: QualifyingCallSheetProps) {
                     {...stylex.attrs(s.chip)}
                     onClick={() => props.onJumpToCorner(c.s_norm)}
                   >
-                    Corner {c.corner_index} ({c.corner_time_delta_s >= 0 ? "+" : ""}
+                    Corner {c.corner_index} (
+                    {c.corner_time_delta_s >= 0 ? "+" : ""}
                     {c.corner_time_delta_s.toFixed(3)}s)
                   </button>
                 )}

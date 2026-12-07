@@ -15,7 +15,9 @@ export interface CausalSCHistory {
  * Counts prior Safety Car / VSC periods and laps since the most recent restart
  * strictly from frames up to the current lap.
  */
-export function deriveCausalSCHistory(framesUpToLap: LapTimelineFrame[]): CausalSCHistory {
+export function deriveCausalSCHistory(
+  framesUpToLap: LapTimelineFrame[],
+): CausalSCHistory {
   let prevScCount = 0;
   let lastScEndLap: number | null = null;
   let wasNeut = false;
@@ -51,18 +53,25 @@ function perLapProb(
     rainfall: number;
     prevScCount: number;
     lapsSinceSc: number | null;
+    packTightness?: number;
   },
 ): number {
   const cRate = model.circuit_sc_rates[params.circuit] ?? model.global_lap_rate;
   const isLap1 = params.lap === 1 ? 1 : 0;
   const isLap23 = params.lap === 2 || params.lap === 3 ? 1 : 0;
-  const lapFrac = Math.max(0, Math.min(1, params.lap / Math.max(1, params.totalLaps)));
+  const lapFrac = Math.max(
+    0,
+    Math.min(1, params.lap / Math.max(1, params.totalLaps)),
+  );
   const isLate = lapFrac >= 0.65 ? 1 : 0;
   const tau = model.restart_decay_tau || 2.5;
   const excite =
-    params.prevScCount > 0 && params.lapsSinceSc !== null && params.lapsSinceSc <= 8
+    params.prevScCount > 0 &&
+    params.lapsSinceSc !== null &&
+    params.lapsSinceSc <= 8
       ? Math.exp(-Math.max(1, params.lapsSinceSc) / tau)
       : 0;
+  const packTightness = Math.max(0, Math.min(1, params.packTightness ?? 0.35));
 
   const x = [
     isLap1,
@@ -73,12 +82,14 @@ function perLapProb(
     params.rainfall > 0 ? 1 : 0,
     Math.min(3, Math.max(0, params.prevScCount)),
     excite,
+    packTightness,
   ];
 
   let z = model.intercept;
   for (let i = 0; i < model.coef.length; i += 1) {
     const sc = model.scaler_scale[i] > 1e-9 ? model.scaler_scale[i] : 1;
-    z += model.coef[i] * ((x[i] - model.scaler_mean[i]) / sc);
+    const xi = x[i] ?? model.scaler_mean[i];
+    z += model.coef[i] * ((xi - model.scaler_mean[i]) / sc);
   }
   const p = 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, z))));
   return Math.max(0.001, Math.min(0.65, p));
@@ -125,9 +136,15 @@ export function computeSafetyCarForecast(
   let bestPmf = -1;
   const profile: LapHazardPoint[] = [];
 
-  for (let idx = 0, lap = opts.currentLap + 1; lap <= opts.totalLaps; idx += 1, lap += 1) {
+  for (
+    let idx = 0, lap = opts.currentLap + 1;
+    lap <= opts.totalLaps;
+    idx += 1, lap += 1
+  ) {
     const effSince =
-      opts.prevScCount > 0 && opts.lapsSinceLastSc !== null ? opts.lapsSinceLastSc + idx + 1 : null;
+      opts.prevScCount > 0 && opts.lapsSinceLastSc !== null
+        ? opts.lapsSinceLastSc + idx + 1
+        : null;
     const h = perLapProb(model, {
       lap,
       totalLaps: opts.totalLaps,

@@ -1,7 +1,10 @@
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, For, Show } from "solid-js";
 import { tokens } from "../styles/tokens.stylex";
-import type { QualifyingIntelligenceBundle, TelemetryComparisonReport } from "../types";
+import type {
+  QualifyingIntelligenceBundle,
+  TelemetryComparisonReport,
+} from "../types";
 
 export interface TelemetryPanelProps {
   bundle: QualifyingIntelligenceBundle | null;
@@ -159,7 +162,10 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
     if (!cmp || sNorm === null) return null;
     const idx = Math.max(
       0,
-      Math.min(cmp.samples.length - 1, Math.round(sNorm * (cmp.samples.length - 1))),
+      Math.min(
+        cmp.samples.length - 1,
+        Math.round(sNorm * (cmp.samples.length - 1)),
+      ),
     );
     return cmp.samples[idx] ?? null;
   });
@@ -168,24 +174,33 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
     <div style={{ display: "flex", "flex-direction": "column", gap: "16px" }}>
       <div {...stylex.attrs(s.head)}>
         <div>
-          <h2 {...stylex.attrs(s.title)}>20Hz car telemetry and corner braking diagnostics</h2>
+          <h2 {...stylex.attrs(s.title)}>
+            20Hz car telemetry and corner braking diagnostics
+          </h2>
           <p {...stylex.attrs(s.sub)}>
-            This trace aligns the top two qualifying laps by distance around the circuit. It
-            compares braking distance, minimum apex speed, throttle pickup, and straight-line DRS
-            speed. Hover the chart to move the position marker along the 3D circuit above.
+            This trace aligns the top two qualifying laps by distance around the
+            circuit. It compares braking distance, minimum apex speed, throttle
+            pickup, and straight-line DRS speed. Hover the chart to move the
+            position marker along the 3D circuit above.
           </p>
         </div>
         <div {...stylex.attrs(s.pillRow)}>
           <button
             type="button"
-            {...stylex.attrs(s.pill, props.qualiSlug === "2025_sakhir" && s.pillActive)}
+            {...stylex.attrs(
+              s.pill,
+              props.qualiSlug === "2025_sakhir" && s.pillActive,
+            )}
             onClick={() => props.onSelectQualiSlug("2025_sakhir")}
           >
             2025 Sakhir (PIA vs RUS)
           </button>
           <button
             type="button"
-            {...stylex.attrs(s.pill, props.qualiSlug === "2025_silverstone" && s.pillActive)}
+            {...stylex.attrs(
+              s.pill,
+              props.qualiSlug === "2025_silverstone" && s.pillActive,
+            )}
             onClick={() => props.onSelectQualiSlug("2025_silverstone")}
           >
             2025 Silverstone (VER vs PIA)
@@ -193,10 +208,20 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
         </div>
       </div>
 
-      <Show when={tc()} fallback={<div {...stylex.attrs(s.card)}>Loading 20Hz telemetry...</div>}>
+      <Show
+        when={tc()}
+        fallback={
+          <div {...stylex.attrs(s.card)}>Loading 20Hz telemetry...</div>
+        }
+      >
         {(cmp) => {
-          const maxDt = () => Math.max(0.25, ...cmp().samples.map((pt) => Math.abs(pt.delta_t_s)));
-          const cursorX = () => (props.cursorNorm !== null ? 44 + props.cursorNorm * 820 : null);
+          const maxDt = () =>
+            Math.max(
+              0.25,
+              ...cmp().samples.map((pt) => Math.abs(pt.delta_t_s)),
+            );
+          const cursorX = () =>
+            props.cursorNorm !== null ? 44 + props.cursorNorm * 820 : null;
 
           return (
             <>
@@ -212,21 +237,23 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                 <div {...stylex.attrs(s.kpi)}>
                   <div {...stylex.attrs(s.kpiLbl)}>Top speed, kph</div>
                   <div {...stylex.attrs(s.kpiVal)}>
-                    {cmp().driver_a_code} {cmp().top_speed_a_kph.toFixed(0)} · {cmp().driver_b_code}{" "}
-                    {cmp().top_speed_b_kph.toFixed(0)}
+                    {cmp().driver_a_code} {cmp().top_speed_a_kph.toFixed(0)} ·{" "}
+                    {cmp().driver_b_code} {cmp().top_speed_b_kph.toFixed(0)}
                   </div>
                 </div>
                 <div {...stylex.attrs(s.kpi)}>
                   <div {...stylex.attrs(s.kpiLbl)}>Full throttle share</div>
                   <div {...stylex.attrs(s.kpiVal)}>
-                    {cmp().driver_a_code} {cmp().full_throttle_pct_a.toFixed(1)}% ·{" "}
-                    {cmp().driver_b_code} {cmp().full_throttle_pct_b.toFixed(1)}%
+                    {cmp().driver_a_code} {cmp().full_throttle_pct_a.toFixed(1)}
+                    % · {cmp().driver_b_code}{" "}
+                    {cmp().full_throttle_pct_b.toFixed(1)}%
                   </div>
                 </div>
                 <div {...stylex.attrs(s.kpi)}>
                   <div {...stylex.attrs(s.kpiLbl)}>Circuit length</div>
                   <div {...stylex.attrs(s.kpiVal)}>
-                    {cmp().track_length_m.toFixed(0)} m · {cmp().corners.length} braking zones
+                    {cmp().track_length_m.toFixed(0)} m · {cmp().corners.length}{" "}
+                    braking zones
                   </div>
                 </div>
               </div>
@@ -243,7 +270,9 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                       color: "#9aa5b6",
                     }}
                   >
-                    <span style={{ color: "#34d399" }}>■ {cmp().driver_a_code}</span>{" "}
+                    <span style={{ color: "#34d399" }}>
+                      ■ {cmp().driver_a_code}
+                    </span>{" "}
                     <span style={{ color: "#f87171", "margin-left": "10px" }}>
                       ■ {cmp().driver_b_code}
                     </span>{" "}
@@ -269,35 +298,93 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                   onPointerLeave={() => props.onCursorNormChange(null)}
                 >
                   {/* Panel 1: Speed 40..340 kph */}
-                  <rect x="44" y="10" width="820" height="115" fill="rgba(15,23,42,0.45)" rx="4" />
-                  <text x="6" y="24" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <rect
+                    x="44"
+                    y="10"
+                    width="820"
+                    height="115"
+                    fill="rgba(15,23,42,0.45)"
+                    rx="4"
+                  />
+                  <text
+                    x="6"
+                    y="24"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     340
                   </text>
-                  <text x="6" y="72" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <text
+                    x="6"
+                    y="72"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     kph
                   </text>
-                  <text x="6" y="122" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <text
+                    x="6"
+                    y="122"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     60
                   </text>
                   <polyline
                     fill="none"
                     stroke="#f87171"
                     stroke-width="1.8"
-                    points={polylineFor(cmp(), (p) => p.speed_b, 50, 345, 10, 115)}
+                    points={polylineFor(
+                      cmp(),
+                      (p) => p.speed_b,
+                      50,
+                      345,
+                      10,
+                      115,
+                    )}
                   />
                   <polyline
                     fill="none"
                     stroke="#34d399"
                     stroke-width="2.1"
-                    points={polylineFor(cmp(), (p) => p.speed_a, 50, 345, 10, 115)}
+                    points={polylineFor(
+                      cmp(),
+                      (p) => p.speed_a,
+                      50,
+                      345,
+                      10,
+                      115,
+                    )}
                   />
 
                   {/* Panel 2: Throttle & Brake 0..100 */}
-                  <rect x="44" y="136" width="820" height="75" fill="rgba(15,23,42,0.45)" rx="4" />
-                  <text x="6" y="154" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <rect
+                    x="44"
+                    y="136"
+                    width="820"
+                    height="75"
+                    fill="rgba(15,23,42,0.45)"
+                    rx="4"
+                  />
+                  <text
+                    x="6"
+                    y="154"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     THR
                   </text>
-                  <text x="6" y="198" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <text
+                    x="6"
+                    y="198"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     BRK
                   </text>
                   <polyline
@@ -305,24 +392,52 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                     stroke="#f87171"
                     stroke-opacity="0.7"
                     stroke-width="1.4"
-                    points={polylineFor(cmp(), (p) => p.throttle_b, 0, 105, 136, 75)}
+                    points={polylineFor(
+                      cmp(),
+                      (p) => p.throttle_b,
+                      0,
+                      105,
+                      136,
+                      75,
+                    )}
                   />
                   <polyline
                     fill="none"
                     stroke="#34d399"
                     stroke-width="1.7"
-                    points={polylineFor(cmp(), (p) => p.throttle_a, 0, 105, 136, 75)}
+                    points={polylineFor(
+                      cmp(),
+                      (p) => p.throttle_a,
+                      0,
+                      105,
+                      136,
+                      75,
+                    )}
                   />
                   <polyline
                     fill="none"
                     stroke="#fb923c"
                     stroke-dasharray="3 2"
                     stroke-width="1.5"
-                    points={polylineFor(cmp(), (p) => p.brake_a, 0, 105, 136, 75)}
+                    points={polylineFor(
+                      cmp(),
+                      (p) => p.brake_a,
+                      0,
+                      105,
+                      136,
+                      75,
+                    )}
                   />
 
                   {/* Panel 3: Cumulative Delta-t */}
-                  <rect x="44" y="222" width="820" height="72" fill="rgba(15,23,42,0.45)" rx="4" />
+                  <rect
+                    x="44"
+                    y="222"
+                    width="820"
+                    height="72"
+                    fill="rgba(15,23,42,0.45)"
+                    rx="4"
+                  />
                   <line
                     x1="44"
                     y1="258"
@@ -331,14 +446,27 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                     stroke="#475569"
                     stroke-dasharray="4 4"
                   />
-                  <text x="6" y="261" fill="#94a3b8" font-size="10" font-family="monospace">
+                  <text
+                    x="6"
+                    y="261"
+                    fill="#94a3b8"
+                    font-size="10"
+                    font-family="monospace"
+                  >
                     Δt 0
                   </text>
                   <polyline
                     fill="none"
                     stroke="#60a5fa"
                     stroke-width="2.1"
-                    points={polylineFor(cmp(), (p) => p.delta_t_s, -maxDt(), maxDt(), 222, 72)}
+                    points={polylineFor(
+                      cmp(),
+                      (p) => p.delta_t_s,
+                      -maxDt(),
+                      maxDt(),
+                      222,
+                      72,
+                    )}
                   />
 
                   <Show when={cursorX() !== null}>
@@ -365,15 +493,18 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                         color: "#f1f5f9",
                       }}
                     >
-                      Dist {pt().dist_m.toFixed(0)} m ({(pt().s_norm * 100).toFixed(1)}%) ·{" "}
+                      Dist {pt().dist_m.toFixed(0)} m (
+                      {(pt().s_norm * 100).toFixed(1)}%) ·{" "}
                       <span style={{ color: "#34d399" }}>
-                        {cmp().driver_a_code}: {pt().speed_a.toFixed(0)} kph G{pt().gear_a} THR{" "}
-                        {pt().throttle_a.toFixed(0)}% BRK {pt().brake_a.toFixed(0)}%
+                        {cmp().driver_a_code}: {pt().speed_a.toFixed(0)} kph G
+                        {pt().gear_a} THR {pt().throttle_a.toFixed(0)}% BRK{" "}
+                        {pt().brake_a.toFixed(0)}%
                       </span>{" "}
                       ·{" "}
                       <span style={{ color: "#f87171" }}>
-                        {cmp().driver_b_code}: {pt().speed_b.toFixed(0)} kph G{pt().gear_b} THR{" "}
-                        {pt().throttle_b.toFixed(0)}% BRK {pt().brake_b.toFixed(0)}%
+                        {cmp().driver_b_code}: {pt().speed_b.toFixed(0)} kph G
+                        {pt().gear_b} THR {pt().throttle_b.toFixed(0)}% BRK{" "}
+                        {pt().brake_b.toFixed(0)}%
                       </span>{" "}
                       · Δt:{" "}
                       <strong>
@@ -385,7 +516,13 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                 </Show>
 
                 <div>
-                  <div style={{ "font-size": "11px", color: "#9aa5b6", "margin-bottom": "6px" }}>
+                  <div
+                    style={{
+                      "font-size": "11px",
+                      color: "#9aa5b6",
+                      "margin-bottom": "6px",
+                    }}
+                  >
                     24 FIA mini-sectors. Click a sector to move the 3D marker.
                   </div>
                   <div {...stylex.attrs(s.miniStrip)}>
@@ -403,7 +540,11 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                                   : "#64748b",
                           }}
                           title={`MS${ms.sector_idx}: ${ms.delta_s >= 0 ? "+" : ""}${ms.delta_s.toFixed(3)}s`}
-                          onClick={() => props.onCursorNormChange(0.5 * (ms.s_start + ms.s_end))}
+                          onClick={() =>
+                            props.onCursorNormChange(
+                              0.5 * (ms.s_start + ms.s_end),
+                            )
+                          }
                         >
                           {ms.sector_idx}
                         </button>
@@ -414,7 +555,9 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
               </section>
 
               <section {...stylex.attrs(s.card)}>
-                <h3 {...stylex.attrs(s.title)}>Corner braking and apex comparison</h3>
+                <h3 {...stylex.attrs(s.title)}>
+                  Corner braking and apex comparison
+                </h3>
                 <div
                   {...stylex.attrs(s.tableWrap)}
                   tabindex="0"
@@ -444,18 +587,26 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                             style={{ cursor: "pointer" }}
                             onClick={() => props.onCursorNormChange(c.s_norm)}
                           >
-                            <td {...stylex.attrs(s.td)}>Corner #{c.corner_index}</td>
-                            <td {...stylex.attrs(s.td)}>{(c.s_norm * 100).toFixed(1)}%</td>
                             <td {...stylex.attrs(s.td)}>
-                              {c.entry_speed_a_kph.toFixed(0)} / {c.entry_speed_b_kph.toFixed(0)}{" "}
-                              kph
+                              Corner #{c.corner_index}
                             </td>
                             <td {...stylex.attrs(s.td)}>
-                              {c.apex_speed_a_kph.toFixed(0)} / {c.apex_speed_b_kph.toFixed(0)} kph
+                              {(c.s_norm * 100).toFixed(1)}%
+                            </td>
+                            <td {...stylex.attrs(s.td)}>
+                              {c.entry_speed_a_kph.toFixed(0)} /{" "}
+                              {c.entry_speed_b_kph.toFixed(0)} kph
+                            </td>
+                            <td {...stylex.attrs(s.td)}>
+                              {c.apex_speed_a_kph.toFixed(0)} /{" "}
+                              {c.apex_speed_b_kph.toFixed(0)} kph
                             </td>
                             <td
                               {...stylex.attrs(s.td)}
-                              style={{ color: c.apex_delta_kph >= 0 ? "#34d399" : "#f87171" }}
+                              style={{
+                                color:
+                                  c.apex_delta_kph >= 0 ? "#34d399" : "#f87171",
+                              }}
                             >
                               {c.apex_delta_kph >= 0 ? "+" : ""}
                               {c.apex_delta_kph.toFixed(1)} kph
@@ -466,7 +617,12 @@ export function TelemetryPanel(props: TelemetryPanelProps) {
                             </td>
                             <td
                               {...stylex.attrs(s.td)}
-                              style={{ color: c.corner_time_delta_s <= 0 ? "#34d399" : "#f87171" }}
+                              style={{
+                                color:
+                                  c.corner_time_delta_s <= 0
+                                    ? "#34d399"
+                                    : "#f87171",
+                              }}
                             >
                               {c.corner_time_delta_s >= 0 ? "+" : ""}
                               {c.corner_time_delta_s.toFixed(3)}s

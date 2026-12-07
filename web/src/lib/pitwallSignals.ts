@@ -30,11 +30,19 @@ export function detectPitWindowBanner(
   bestPitLap: number | null,
 ): PitWindowBanner {
   if (bestPitLap === null) {
-    return { status: "CLOSED", label: "Stay out on current tyres", tone: "muted" };
+    return {
+      status: "CLOSED",
+      label: "Stay out on current tyres",
+      tone: "muted",
+    };
   }
   const lapsUntil = bestPitLap - currentLap;
   if (lapsUntil <= 1 && lapsUntil >= -1) {
-    return { status: "BOX_NOW", label: `Box call active: Lap ${bestPitLap}`, tone: "papaya" };
+    return {
+      status: "BOX_NOW",
+      label: `Box call active: Lap ${bestPitLap}`,
+      tone: "papaya",
+    };
   }
   if (lapsUntil <= 3 && lapsUntil > 1) {
     return {
@@ -60,7 +68,10 @@ export function detectUndercutThreat(
 
   const candidates = frame.cars
     .filter((c) => c.driver_number !== targetDriverNumber)
-    .map((c) => ({ car: c, gapBehindS: c.gap_to_leader_s - ego.gap_to_leader_s }))
+    .map((c) => ({
+      car: c,
+      gapBehindS: c.gap_to_leader_s - ego.gap_to_leader_s,
+    }))
     .filter((x) => x.gapBehindS > 0 && x.gapBehindS <= 3.5)
     .sort((a, b) => a.gapBehindS - b.gapBehindS);
 
@@ -114,7 +125,9 @@ export function buildLiveAlertFeed(
   for (const fr of framesUpToLap) {
     if (
       prevStatus === "GREEN" &&
-      (fr.track_status === "SC" || fr.track_status === "VSC" || fr.track_status === "RED")
+      (fr.track_status === "SC" ||
+        fr.track_status === "VSC" ||
+        fr.track_status === "RED")
     ) {
       alerts.push({
         id: `status-${fr.lap_number}-${fr.track_status}`,
@@ -187,12 +200,16 @@ export function buildRadioCallFromSweep(
   runtimeMs: number,
 ): RadioCallSummary {
   const bestOpt =
-    curve.options.find((o) => o.candidate_pit_lap === curve.best_pit_lap) ?? curve.options[0];
+    curve.options.find((o) => o.candidate_pit_lap === curve.best_pit_lap) ??
+    curve.options[0];
   const stayOpt =
     curve.options.find((o) => o.candidate_pit_lap === null) ??
     curve.options[curve.options.length - 1];
-  const deltaPts = bestOpt && stayOpt ? bestOpt.expected_points - stayOpt.expected_points : 0;
-  const finishRange = bestOpt ? `P${bestOpt.p10_finish_pos} to P${bestOpt.p90_finish_pos}` : "—";
+  const deltaPts =
+    bestOpt && stayOpt ? bestOpt.expected_points - stayOpt.expected_points : 0;
+  const finishRange = bestOpt
+    ? `P${bestOpt.p10_finish_pos} to P${bestOpt.p90_finish_pos}`
+    : "—";
 
   if (curve.best_pit_lap === null) {
     return {
@@ -212,7 +229,9 @@ export function buildRadioCallFromSweep(
   if (lapsAway <= 1) {
     const isSc = scenario === "sc_now";
     return {
-      stamp: isSc ? `BOX UNDER SAFETY CAR · ${nextCompound}` : `BOX THIS LAP · ${nextCompound}`,
+      stamp: isSc
+        ? `BOX UNDER SAFETY CAR · ${nextCompound}`
+        : `BOX THIS LAP · ${nextCompound}`,
       tone: isSc ? "blue" : "papaya",
       rationale: isSc
         ? `Cheap pit stop under Safety Car adds ${deltaPts >= 0 ? "+" : ""}${deltaPts.toFixed(2)} expected points over staying out.`
@@ -246,19 +265,28 @@ export function buildRadioCallFromDuel(
   rejoin: RejoinProjection | null,
   runtimeMs: number,
 ): RadioCallSummary {
-  const rivalNowLap = duel.candidate_laps.find((l) => l !== null) ?? currentLap + 1;
-  const cellsAgainstRivalNow = duel.cells.filter((c) => c.rival_pit_lap === rivalNowLap);
+  const rivalNowLap =
+    duel.candidate_laps.find((l) => l !== null) ?? currentLap + 1;
+  const cellsAgainstRivalNow = duel.cells.filter(
+    (c) => c.rival_pit_lap === rivalNowLap,
+  );
   const bestCell =
-    cellsAgainstRivalNow.slice().sort((a, b) => b.ego_expected_points - a.ego_expected_points)[0] ??
+    cellsAgainstRivalNow
+      .slice()
+      .sort((a, b) => b.ego_expected_points - a.ego_expected_points)[0] ??
     duel.cells[0];
 
   const stayCell =
-    cellsAgainstRivalNow[cellsAgainstRivalNow.length - 1] ?? duel.cells[duel.cells.length - 1];
+    cellsAgainstRivalNow[cellsAgainstRivalNow.length - 1] ??
+    duel.cells[duel.cells.length - 1];
   const recommendedLap = bestCell?.ego_pit_lap ?? duel.stackelberg_ego_lap;
   const coverNow = recommendedLap !== null && recommendedLap <= currentLap + 1;
   const deltaPts =
-    bestCell && stayCell ? bestCell.ego_expected_points - stayCell.ego_expected_points : 0;
-  const probAheadPct = (bestCell?.prob_ego_ahead ?? duel.stackelberg_prob_ego_ahead) * 100;
+    bestCell && stayCell
+      ? bestCell.ego_expected_points - stayCell.ego_expected_points
+      : 0;
+  const probAheadPct =
+    (bestCell?.prob_ego_ahead ?? duel.stackelberg_prob_ego_ahead) * 100;
 
   return {
     stamp: coverNow
@@ -270,7 +298,9 @@ export function buildRadioCallFromDuel(
       : `Let ${duel.rival_driver_code} pit into traffic and extend to Lap ${recommendedLap ?? currentLap + 2} for ${probAheadPct.toFixed(0)}% odds of finishing ahead.`,
     deltaPtsVsStayOut: deltaPts,
     recommendedLap,
-    finishRange: bestCell ? `P${bestCell.ego_expected_pos.toFixed(1)} avg` : "—",
+    finishRange: bestCell
+      ? `P${bestCell.ego_expected_pos.toFixed(1)} avg`
+      : "—",
     probAheadPct,
     rejoin,
     runtimeMs,
