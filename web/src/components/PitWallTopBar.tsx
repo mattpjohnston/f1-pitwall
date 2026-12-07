@@ -2,7 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { JSX } from "@solidjs/web";
 import { tokens } from "../styles/tokens.stylex";
 
-export type PitWallMode = "race" | "qualifying" | "telemetry" | "models" | "copilot";
+export type PitWallMode = "race" | "qualifying" | "telemetry" | "models" | "copilot" | "companion";
 
 export interface PitWallTopBarProps {
   activeMode: PitWallMode;
@@ -19,6 +19,7 @@ const MODE_TABS: readonly { id: PitWallMode; label: string }[] = [
   { id: "telemetry", label: "20Hz Telemetry" },
   { id: "models", label: "Model Lab (86 GP)" },
   { id: "copilot", label: "Live & Copilot" },
+  { id: "companion", label: "First-Principles Lab" },
 ];
 
 const s = stylex.create({
@@ -88,7 +89,7 @@ const s = stylex.create({
   tab: {
     position: "relative",
     flex: "none",
-    padding: "6px 12px",
+    padding: "5px 9px",
     borderRadius: "6px",
     borderWidth: 0,
     borderBottomWidth: "2px",
@@ -96,7 +97,7 @@ const s = stylex.create({
     borderBottomColor: "transparent",
     backgroundColor: "transparent",
     color: tokens.textMuted,
-    fontSize: "12.5px",
+    fontSize: "12px",
     fontWeight: 600,
     cursor: "pointer",
   },

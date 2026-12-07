@@ -16,6 +16,7 @@ import type {
   DryCompound,
   QualifyingIntelligenceBundle,
 } from "../types";
+import { FirstPrinciplesCompanion, type CompanionTopicId } from "./FirstPrinciplesCompanion";
 import { LiveCopilotPanel } from "./LiveCopilotPanel";
 import { LiveWasmSandbox } from "./LiveWasmSandbox";
 import { NashDuelPanel } from "./NashDuelPanel";
@@ -267,6 +268,7 @@ const s = stylex.create({
 
 export function PitWallWorkspace() {
   const [activeMode, setActiveMode] = createSignal<PitWallMode>("race");
+  const [companionTopic, setCompanionTopic] = createSignal<CompanionTopicId>("signal-causality");
   const [selectedSlug, setSelectedSlug] = createSignal("2025_sakhir");
   const [qualiSlug, setQualiSlug] = createSignal("2025_sakhir");
   const [manifest, setManifest] = createSignal<BenchmarkManifestBundle | null>(null);
@@ -374,6 +376,11 @@ export function PitWallWorkspace() {
     return m.case_studies.map((c) => ({ slug: c.slug, label: `${c.year} ${c.circuit}` }));
   });
 
+  const openCompanion = (topic: CompanionTopicId) => {
+    setCompanionTopic(topic);
+    setActiveMode("companion");
+  };
+
   return (
     <div {...stylex.attrs(s.page, isLightTheme() && lightTheme)}>
       <PitWallTopBar
@@ -403,100 +410,102 @@ export function PitWallWorkspace() {
         </Show>
 
         {/* Persistent Photorealistic 3D WebGPU Track Stage */}
-        <section {...stylex.attrs(s.stageCard)} aria-label="3D WebGPU Pit-Wall Track Stage">
-          <div {...stylex.attrs(s.toolbar)}>
-            <div {...stylex.attrs(s.ctrlGroup)}>
-              <button
-                type="button"
-                {...stylex.attrs(s.btn, camMode() === "3d" && s.btnActive)}
-                onClick={() => setCamMode("3d")}
-              >
-                3D Broadcast
-              </button>
-              <button
-                type="button"
-                {...stylex.attrs(s.btn, camMode() === "chase" && s.btnActive)}
-                onClick={() => setCamMode("chase")}
-              >
-                Chase Target
-              </button>
-              <button
-                type="button"
-                {...stylex.attrs(s.btn, camMode() === "top" && s.btnActive)}
-                onClick={() => setCamMode("top")}
-              >
-                Track Map
-              </button>
-              <button
-                type="button"
-                {...stylex.attrs(s.btn, autoOrbit() && s.btnActive)}
-                onClick={() => setAutoOrbit((v) => !v)}
-              >
-                {autoOrbit() ? "Orbit ON" : "Orbit OFF"}
-              </button>
+        <Show when={activeMode() !== "companion"}>
+          <section {...stylex.attrs(s.stageCard)} aria-label="3D WebGPU Pit-Wall Track Stage">
+            <div {...stylex.attrs(s.toolbar)}>
+              <div {...stylex.attrs(s.ctrlGroup)}>
+                <button
+                  type="button"
+                  {...stylex.attrs(s.btn, camMode() === "3d" && s.btnActive)}
+                  onClick={() => setCamMode("3d")}
+                >
+                  3D Broadcast
+                </button>
+                <button
+                  type="button"
+                  {...stylex.attrs(s.btn, camMode() === "chase" && s.btnActive)}
+                  onClick={() => setCamMode("chase")}
+                >
+                  Chase Target
+                </button>
+                <button
+                  type="button"
+                  {...stylex.attrs(s.btn, camMode() === "top" && s.btnActive)}
+                  onClick={() => setCamMode("top")}
+                >
+                  Track Map
+                </button>
+                <button
+                  type="button"
+                  {...stylex.attrs(s.btn, autoOrbit() && s.btnActive)}
+                  onClick={() => setAutoOrbit((v) => !v)}
+                >
+                  {autoOrbit() ? "Orbit ON" : "Orbit OFF"}
+                </button>
+              </div>
+
+              <Show when={bundle()}>
+                {(b) => (
+                  <div {...stylex.attrs(s.scrubberWrap)}>
+                    <span {...stylex.attrs(s.monoBadge)}>
+                      LAP {lapNumber()} / {b().total_laps}
+                    </span>
+                    <input
+                      id="lap-scrubber"
+                      type="range"
+                      min="1"
+                      max={String(b().total_laps)}
+                      value={String(lapNumber())}
+                      aria-label="Race lap scrubber"
+                      {...stylex.attrs(s.scrubber)}
+                      onInput={(e) => setLapNumber(Number(e.currentTarget.value))}
+                    />
+                    <button
+                      type="button"
+                      {...stylex.attrs(s.btn)}
+                      onClick={() => setLapNumber(b().decision_lap)}
+                    >
+                      Decision L{b().decision_lap}
+                    </button>
+                  </div>
+                )}
+              </Show>
+
+              <Show when={currentFrame()}>
+                {(fr) => (
+                  <div {...stylex.attrs(s.ctrlGroup)}>
+                    <span {...stylex.attrs(s.monoBadge)}>{fr().track_status}</span>
+                    <span {...stylex.attrs(s.monoBadge)}>{fr().track_temp.toFixed(1)}°C</span>
+                    <span {...stylex.attrs(s.monoBadge)}>
+                      SC5{" "}
+                      {fr().sc_hazard_next5 !== null
+                        ? `${(fr().sc_hazard_next5! * 100).toFixed(1)}%`
+                        : "—"}
+                    </span>
+                  </div>
+                )}
+              </Show>
             </div>
 
-            <Show when={bundle()}>
-              {(b) => (
-                <div {...stylex.attrs(s.scrubberWrap)}>
-                  <span {...stylex.attrs(s.monoBadge)}>
-                    LAP {lapNumber()} / {b().total_laps}
-                  </span>
-                  <input
-                    id="lap-scrubber"
-                    type="range"
-                    min="1"
-                    max={String(b().total_laps)}
-                    value={String(lapNumber())}
-                    aria-label="Race lap scrubber"
-                    {...stylex.attrs(s.scrubber)}
-                    onInput={(e) => setLapNumber(Number(e.currentTarget.value))}
-                  />
-                  <button
-                    type="button"
-                    {...stylex.attrs(s.btn)}
-                    onClick={() => setLapNumber(b().decision_lap)}
-                  >
-                    Decision L{b().decision_lap}
-                  </button>
-                </div>
-              )}
-            </Show>
-
-            <Show when={currentFrame()}>
-              {(fr) => (
-                <div {...stylex.attrs(s.ctrlGroup)}>
-                  <span {...stylex.attrs(s.monoBadge)}>{fr().track_status}</span>
-                  <span {...stylex.attrs(s.monoBadge)}>{fr().track_temp.toFixed(1)}°C</span>
-                  <span {...stylex.attrs(s.monoBadge)}>
-                    SC5{" "}
-                    {fr().sc_hazard_next5 !== null
-                      ? `${(fr().sc_hazard_next5! * 100).toFixed(1)}%`
-                      : "—"}
-                  </span>
-                </div>
-              )}
-            </Show>
-          </div>
-
-          <TrackWebGPUStage
-            trackSlug={stageSlug()}
-            frame={currentFrame()}
-            targetDriverNumber={bundle()?.target_driver_number ?? 81}
-            camMode={camMode()}
-            autoOrbit={autoOrbit()}
-            rejoinPitLap={rejoinPitLap()}
-            rejoinDelayS={rejoinDelayS()}
-            isLightTheme={isLightTheme()}
-            overlayMode={stageOverlayMode()}
-            rivalBubbles={qualiBundle()?.release_window.rival_bubbles}
-            miniSectors={qualiBundle()?.telemetry_comparison?.mini_sectors}
-            telemetryCursorNorm={telemetryCursorNorm()}
-            driverACode={qualiBundle()?.telemetry_comparison?.driver_a_code}
-            driverBCode={qualiBundle()?.telemetry_comparison?.driver_b_code}
-            onModeChange={(m) => setCamMode(m)}
-          />
-        </section>
+            <TrackWebGPUStage
+              trackSlug={stageSlug()}
+              frame={currentFrame()}
+              targetDriverNumber={bundle()?.target_driver_number ?? 81}
+              camMode={camMode()}
+              autoOrbit={autoOrbit()}
+              rejoinPitLap={rejoinPitLap()}
+              rejoinDelayS={rejoinDelayS()}
+              isLightTheme={isLightTheme()}
+              overlayMode={stageOverlayMode()}
+              rivalBubbles={qualiBundle()?.release_window.rival_bubbles}
+              miniSectors={qualiBundle()?.telemetry_comparison?.mini_sectors}
+              telemetryCursorNorm={telemetryCursorNorm()}
+              driverACode={qualiBundle()?.telemetry_comparison?.driver_a_code}
+              driverBCode={qualiBundle()?.telemetry_comparison?.driver_b_code}
+              onModeChange={(m) => setCamMode(m)}
+            />
+          </section>
+        </Show>
 
         {/* Workspace 1: Race Day Strategy */}
         <Show when={activeMode() === "race"}>
@@ -515,9 +524,18 @@ export function PitWallWorkspace() {
                           odds, and ML-1 h=5 conformal interval.
                         </p>
                       </div>
-                      <span {...stylex.attrs(s.monoBadge)}>
-                        Target: {b().target_driver_code} ({b().target_team_name})
-                      </span>
+                      <div {...stylex.attrs(s.ctrlGroup)}>
+                        <span {...stylex.attrs(s.monoBadge)}>
+                          Target: {b().target_driver_code} ({b().target_team_name})
+                        </span>
+                        <button
+                          type="button"
+                          {...stylex.attrs(s.btn)}
+                          onClick={() => openCompanion("signal-causality")}
+                        >
+                          ? First Principles
+                        </button>
+                      </div>
                     </div>
 
                     <div
@@ -603,6 +621,13 @@ export function PitWallWorkspace() {
                           times for {b().target_driver_code}.
                         </p>
                       </div>
+                      <button
+                        type="button"
+                        {...stylex.attrs(s.btn)}
+                        onClick={() => openCompanion("conformal-pace")}
+                      >
+                        ? How ACI &amp; CQR Work
+                      </button>
                     </div>
                     <ScoredPaceChart
                       points={b().scored_target_h5}
@@ -665,14 +690,24 @@ export function PitWallWorkspace() {
                   seasons. Models that fail out-of-sample stay honestly rejected.
                 </p>
               </div>
-              <Show when={manifest()}>
-                {(m) => (
-                  <span {...stylex.attrs(s.monoBadge)}>
-                    {m().n_races_train} Train · {m().n_races_2025} Holdout 2025 · {m().n_races_2026}{" "}
-                    RegShift 2026 · Rust 1000mc {m().sim20_1000_rollouts_median_ms}ms
-                  </span>
-                )}
-              </Show>
+              <div {...stylex.attrs(s.ctrlGroup)}>
+                <Show when={manifest()}>
+                  {(m) => (
+                    <span {...stylex.attrs(s.monoBadge)}>
+                      {m().n_races_train} Train · {m().n_races_2025} Holdout 2025 ·{" "}
+                      {m().n_races_2026} RegShift 2026 · Rust 1000mc{" "}
+                      {m().sim20_1000_rollouts_median_ms}ms
+                    </span>
+                  )}
+                </Show>
+                <button
+                  type="button"
+                  {...stylex.attrs(s.btn)}
+                  onClick={() => openCompanion("survival-cliff")}
+                >
+                  ? Why Models Pass or Fail
+                </button>
+              </div>
             </div>
 
             <div {...stylex.attrs(s.gateGrid)}>
@@ -723,6 +758,17 @@ export function PitWallWorkspace() {
             manifest={manifest()}
             liveRaceCount={liveRaceCount()}
             onJumpToLap={(lap) => setLapNumber(lap)}
+          />
+        </Show>
+
+        {/* Workspace 6: First-Principles DS/ML Companion & Interactive Labs */}
+        <Show when={activeMode() === "companion"}>
+          <FirstPrinciplesCompanion
+            activeTopic={companionTopic()}
+            onSelectTopic={(topic) => setCompanionTopic(topic)}
+            bundle={bundle()}
+            qualiBundle={qualiBundle()}
+            manifest={manifest()}
           />
         </Show>
       </main>

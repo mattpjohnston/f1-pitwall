@@ -20,6 +20,7 @@ Strictly causal Formula 1 race strategy, Saturday qualifying intelligence, 20Hz 
   - Multi-Agent Game-Theoretic Pit Duel Solver (`solve_nash_pit_duel_json`): exact CRN bimatrix payoffs, sequential Stackelberg undercut/cover optimum, Iterative Regret Matching mixed Nash equilibrium, and cooperative 2-car teammate split optimization.
 - **`web/`** — Dark-first Pit-Wall Command Center (`/`):
   - Photorealistic 3D WebGPU track stage (Blender 5.3.0 subdivided `f1_car.glb` + circuit props, Poly Haven 2K PBR & 32-bit `.hdr` skies) with live Race Strategy, Qualifying Traffic, and 20Hz Telemetry mini-sector overlays.
+  - Integrated **First-Principles DS/ML Companion** (`First-Principles Lab` tab + inline `? First Principles` explainers) covering signal decomposition, online Bayesian Kalman filtering, residual GBDT + OnlineACI/CQR, discrete-time survival, CRN Nash game theory, and within-driver qualifying econometrics with 6 interactive labs.
 
 ## 86-Race Out-of-Sample Promotion Gates (40 Train 2023–2024 → 24 Unseen 2025 → 22 Unseen 2026)
 

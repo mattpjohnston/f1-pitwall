@@ -127,13 +127,25 @@ try {
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-06-live-copilot.png") });
 
+  // 6. First-Principles DS/ML Companion — verify interactive labs across modules
+  await page.locator("#tab-companion").click();
+  await page.waitForSelector("#lab1-toggle-fuel", { timeout: 10000 });
+  await page.locator("#lab1-toggle-fuel").click();
+  await page.locator("#companion-topic-game-theory-crn").click();
+  await page.waitForFunction(
+    () => document.body.innerText.toUpperCase().includes("STACKELBERG SEQUENTIAL CALL"),
+    { timeout: 10000 },
+  );
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(SHOT_DIR, "pitwall-07-companion-lab.png") });
+
   await browser.close();
 
   if (errors.length > 0) {
     console.error(JSON.stringify({ ok: false, errors }, null, 2));
     process.exit(1);
   }
-  console.log(JSON.stringify({ ok: true, screenshots: 6, errors: [] }));
+  console.log(JSON.stringify({ ok: true, screenshots: 7, errors: [] }));
 } finally {
   server.kill("SIGTERM");
 }
